@@ -1,0 +1,686 @@
+import json
+from typing import Any, Dict, List, Optional
+
+from app.modules.ativos.service import get_available_asset
+from app.database import db_session, now_iso
+from app.modules.chamados.rules_engine import execute_phase_rules, validate_phase_completion
+from app.modules.modelos_chamado import service as modelos_service
+
+
+def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, Any]:
+    """Cria uma cópia viva (snapshot independente) da estrutura do layout para a instância do chamado."""
+    structure = template["structure"]
+    phases_copy: List[Dict[str, Any]] = []
+
+    for idx, ph in enumerate(structure.get("phases", [])):
+        tasks_copy = []
+        for t in ph.get("tasks", []):
+            tasks_copy.append(
+                {
+                    "id": t["id"],
+                    "label": t["label"],
+                    "required": bool(t.get("required", False)),
+                    "tip": t.get("tip", ""),
+                    "done": False,
+                    "done_at": "",
+                    "done_by": "",
+                }
+            )
+
+        phases_copy.append(
+            {
+                "id": ph["id"],
+                "title": ph["title"],
+                "description": ph.get("description", ""),
+                "help_text": ph.get("help_text", ""),
+                "status": "em_andamento" if idx == 0 else "pendente",
+                "completed_at": "",
+                "completed_by": "",
+                "phase_notes": "",
+                "tasks": tasks_copy,
+                "fields": ph.get("fields", []),
+                "field_values": {},
+                "rules": ph.get("rules", []),
+                "rules_execution_log": [],
+            }
+        )
+
+    return {
+        "expected_asset_roles": structure.get("expected_asset_roles", ["Ativo Principal"]),
+        "required_asset_types": structure.get("required_asset_types", []),
+        "phases": phases_copy,
+        "timeline": [
+            {
+                "timestamp": now_iso(),
+                "actor": "Sistema",
+                "message": f"Atendimento iniciado a partir do layout '{template['name']}'.",
+            }
+        ],
+    }
+
+
+def _compute_progress(state: Dict[str, Any]) -> Dict[str, Any]:
+    phases = state.get("phases", [])
+    total_phases = len(phases)
+    completed_phases = sum(1 for p in phases if p.get("status") == "concluida")
+    total_tasks = sum(len(p.get("tasks", [])) for p in phases)
+    done_tasks = sum(1 for p in phases for t in p.get("tasks", []) if t.get("done"))
+
+    if total_tasks > 0:
+        pct = int(round((done_tasks / total_tasks) * 100))
+    elif total_phases > 0:
+        pct = int(round((completed_phases / total_phases) * 100))
+    else:
+        pct = 100
+
+    return {
+        "total_phases": total_phases,
+        "completed_phases": completed_phases,
+        "total_tasks": total_tasks,
+        "done_tasks": done_tasks,
+        "percent": pct,
+    }
+
+
+# =====================================================================
+# 1. LISTAGEM E CONSULTA DE CHAMADOS (tickets)
+# =====================================================================
+def list_tickets(
+    status_filter: str = "",
+    search: str = "",
+    template_id: Optional[int] = None,
+    page: int = 1,
+    per_page: int = 25,
+) -> Dict[str, Any]:
+    page = max(1, int(page or 1))
+    per_page = max(10, min(100, int(per_page or 25)))
+    where = ["1=1"]
+    params: List[Any] = []
+
+    if status_filter:
+        where.append("t.status = ?")
+        params.append(status_filter)
+    if template_id:
+        where.append("t.template_id = ?")
+        params.append(template_id)
+    if search:
+        term = f"%{search.strip()}%"
+        where.append(
+            "(t.external_ref LIKE ? OR t.title LIKE ? OR t.requester_name LIKE ? OR t.template_name_snapshot LIKE ? OR t.notes LIKE ?)"
+        )
+        params.extend([term, term, term, term, term])
+
+    sql_where = " AND ".join(where)
+    with db_session() as conn:
+        total = conn.execute(f"SELECT COUNT(*) AS c FROM tickets t WHERE {sql_where}", params).fetchone()["c"]
+        pages = max(1, (total + per_page - 1) // per_page)
+        page = min(page, pages)
+        rows = conn.execute(
+            f"""
+            SELECT t.*, h.name AS hierarchy_name,
+                   (SELECT COUNT(*) FROM ticket_assets ta WHERE ta.ticket_id = t.id) AS assets_count
+            FROM tickets t
+            LEFT JOIN hierarchy_nodes h ON h.id = t.hierarchy_id
+            WHERE {sql_where}
+            ORDER BY
+                CASE WHEN t.status = 'em_andamento' THEN 0 WHEN t.status = 'pausado' THEN 1 ELSE 2 END ASC,
+                t.updated_at DESC, t.id DESC
+            LIMIT ? OFFSET ?
+            """,
+            params + [per_page, (page - 1) * per_page],
+        ).fetchall()
+
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            st = json.loads(d.get("state_json") or "{}")
+        except Exception:
+            st = {}
+        d["state"] = st
+        d["progress"] = _compute_progress(st)
+        phases = st.get("phases", [])
+        idx = int(d.get("current_phase_index") or 0)
+        d["current_phase_title"] = (
+            phases[idx]["title"] if (0 <= idx < len(phases)) else ("Concluído" if d["status"] == "concluido" else "-")
+        )
+        items.append(d)
+
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "pages": pages,
+        "per_page": per_page,
+    }
+
+
+def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT t.*, h.name AS hierarchy_name
+            FROM tickets t
+            LEFT JOIN hierarchy_nodes h ON h.id = t.hierarchy_id
+            WHERE t.id = ?
+            """,
+            (ticket_id,),
+        ).fetchone()
+        if not row:
+            return None
+
+        d = dict(row)
+        try:
+            st = json.loads(d.get("state_json") or "{}")
+        except Exception:
+            st = {"expected_asset_roles": [], "phases": [], "timeline": []}
+
+        d["state"] = st
+        d["progress"] = _compute_progress(st)
+
+        # Ativos vinculados ao chamado (Múltiplos ativos: ex: Aparelho + Chip + Modem)
+        linked = conn.execute(
+            """
+            SELECT ta.id AS link_id, ta.asset_id, ta.asset_role, ta.notes AS link_notes, ta.created_at AS linked_at,
+                   a.tag_code, a.display_name, a.status_key, a.current_holder, a.custom_data,
+                   et.name AS type_name, et.statuses_schema,
+                   h.name AS asset_hierarchy_name
+            FROM ticket_assets ta
+            JOIN assets a ON a.id = ta.asset_id
+            JOIN entity_types et ON et.id = a.type_id
+            LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+            WHERE ta.ticket_id = ?
+            ORDER BY ta.id ASC
+            """,
+            (ticket_id,),
+        ).fetchall()
+
+        linked_assets: List[Dict[str, Any]] = []
+        for lr in linked:
+            la = dict(lr)
+            statuses = json.loads(la.get("statuses_schema") or "[]")
+            st_obj = next((s for s in statuses if s["key"] == la["status_key"]), None)
+            la["status_label"] = st_obj["label"] if st_obj else la["status_key"]
+            la["status_color"] = st_obj.get("color", "slate") if st_obj else "slate"
+            linked_assets.append(la)
+
+        d["linked_assets"] = linked_assets
+
+        # Anexos do chamado
+        att_rows = conn.execute(
+            "SELECT * FROM attachments WHERE owner_type = 'ticket' AND owner_id = ? ORDER BY created_at DESC, id DESC",
+            (ticket_id,),
+        ).fetchall()
+        d["attachments"] = [dict(a) for a in att_rows]
+
+        return d
+
+
+# =====================================================================
+# 2. ABERTURA DE NOVO CHAMADO + VÍNCULO INICIAL DE MÚLTIPLOS ATIVOS
+# =====================================================================
+def create_ticket(
+    template_id: int,
+    external_ref: str,
+    title: str,
+    requester_name: str,
+    hierarchy_id: Optional[int],
+    notes: str,
+    technician: str,
+    initial_assets: Optional[List[Dict[str, Any]]] = None,
+) -> int:
+    tpl = modelos_service.get_ticket_template(template_id)
+    if not tpl or not tpl["is_active"]:
+        raise ValueError("Selecione um modelo de chamado ativo.")
+
+    ts = now_iso()
+    initial_state = _build_initial_state_from_template(tpl)
+
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """
+            INSERT INTO tickets
+            (external_ref, template_id, template_name_snapshot, title, requester_name,
+             hierarchy_id, technician, status, current_phase_index, state_json, notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'em_andamento', 0, ?, ?, ?, ?)
+            """,
+            (
+                external_ref.strip(),
+                template_id,
+                tpl["name"],
+                title.strip() or f"{tpl['name']} ({external_ref.strip()})",
+                requester_name.strip(),
+                hierarchy_id,
+                technician,
+                json.dumps(initial_state, ensure_ascii=False),
+                notes.strip(),
+                ts,
+                ts,
+            ),
+        )
+        ticket_id = int(cur.lastrowid)
+
+        seen = set()
+        for item in initial_assets or []:
+            aid = int(item["asset_id"])
+            if aid in seen:
+                continue
+            seen.add(aid)
+            if not get_available_asset(conn, aid, type_slugs=initial_state["required_asset_types"]):
+                raise ValueError("Um dos ativos selecionados não está disponível em estoque.")
+            conn.execute(
+                """INSERT INTO ticket_assets (ticket_id, asset_id, asset_role, notes, created_at)
+                   VALUES (?, ?, ?, '', ?)""",
+                (ticket_id, aid, item.get("asset_role", "").strip() or "Principal", ts),
+            )
+
+        return ticket_id
+
+
+# =====================================================================
+# 3. VÍNCULO E DESVÍNCULO DE MÚLTIPLOS ATIVOS NO CHAMADO
+# =====================================================================
+def link_asset_to_ticket(
+    ticket_id: int,
+    asset_id: int,
+    asset_role: str,
+    technician: str,
+) -> None:
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = conn.execute("SELECT status, state_json FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
+            raise ValueError("Só é possível vincular ativos a chamados abertos.")
+        state = json.loads(ticket["state_json"])
+        asset = get_available_asset(conn, asset_id, type_slugs=state.get("required_asset_types", []))
+        if not asset:
+            raise ValueError("Esse ativo não está disponível em estoque para vínculo.")
+
+        conn.execute(
+            """
+            INSERT INTO ticket_assets (ticket_id, asset_id, asset_role, notes, created_at)
+            VALUES (?, ?, ?, '', ?)
+            """,
+            (ticket_id, asset_id, asset_role.strip() or "Principal", ts),
+        )
+
+        _append_timeline_in_conn(
+            conn,
+            ticket_id,
+            technician,
+            f"Ativo vinculado [{asset['tag_code']} - {asset['display_name']}] com papel '{asset_role}'.",
+        )
+
+
+def unlink_asset_from_ticket(ticket_id: int, asset_id: int, technician: str) -> None:
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = conn.execute("SELECT status FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
+            raise ValueError("Só é possível desvincular ativos de chamados abertos.")
+        asset = conn.execute("SELECT tag_code, display_name FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        removed = conn.execute("DELETE FROM ticket_assets WHERE ticket_id = ? AND asset_id = ?", (ticket_id, asset_id))
+        if asset and removed.rowcount:
+            _append_timeline_in_conn(
+                conn,
+                ticket_id,
+                technician,
+                f"Ativo [{asset['tag_code']} - {asset['display_name']}] desvinculado do chamado.",
+            )
+
+
+# =====================================================================
+# 4. EXECUÇÃO DO CHECKLIST, CAMPOS DA FASE E MOTOR DE REGRAS (A, B e C)
+# =====================================================================
+def _editable_phase(conn, ticket_id: int, phase_index: int):
+    row = conn.execute(
+        "SELECT state_json, status, current_phase_index FROM tickets WHERE id = ?", (ticket_id,),
+    ).fetchone()
+    if not row or row["status"] not in ("em_andamento", "pausado"):
+        raise ValueError("O chamado não está aberto.")
+    state = json.loads(row["state_json"])
+    phases = state.get("phases", [])
+    if not 0 <= phase_index < len(phases) or row["current_phase_index"] != phase_index:
+        raise ValueError("Edite apenas a fase atual do chamado.")
+    phase = phases[phase_index]
+    if phase["status"] == "concluida":
+        raise ValueError("Esta fase já foi concluída.")
+    return state, phase
+
+
+def toggle_task_in_ticket(
+    ticket_id: int,
+    phase_index: int,
+    task_id: str,
+    done: bool,
+    technician: str,
+) -> Dict[str, Any]:
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state, phase = _editable_phase(conn, ticket_id, phase_index)
+        task = next((item for item in phase["tasks"] if item["id"] == task_id), None)
+        if task is None:
+            raise ValueError("Tarefa não encontrada.")
+        if bool(task["done"]) != done:
+            task.update(done=done, done_at=ts if done else "", done_by=technician if done else "")
+
+        conn.execute(
+            "UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(state, ensure_ascii=False), ts, ticket_id),
+        )
+        return _compute_progress(state)
+
+
+def save_phase_progress(
+    ticket_id: int,
+    phase_index: int,
+    checked_task_ids: List[str],
+    field_values: Dict[str, Any],
+    phase_notes: str,
+    technician: str,
+) -> None:
+    """Salva o estado das tarefas, campos preenchidos e observações da fase sem avançar ainda."""
+    ts = now_iso()
+    checked_set = set(checked_task_ids)
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state, ph = _editable_phase(conn, ticket_id, phase_index)
+        for t in ph.get("tasks", []):
+            was_done = bool(t.get("done"))
+            is_now_done = t["id"] in checked_set
+            t["done"] = is_now_done
+            if is_now_done and not was_done:
+                t["done_at"] = ts
+                t["done_by"] = technician
+            elif not is_now_done:
+                t["done_at"] = ""
+                t["done_by"] = ""
+
+        ph["field_values"] = field_values
+        ph["phase_notes"] = phase_notes.strip()
+
+        conn.execute(
+            "UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(state, ensure_ascii=False), ts, ticket_id),
+        )
+
+
+def complete_phase_and_advance(
+    ticket_id: int,
+    phase_index: int,
+    checked_task_ids: List[str],
+    field_values: Dict[str, Any],
+    phase_notes: str,
+    technician: str,
+) -> Dict[str, Any]:
+    """
+    1. Salva os checkboxes e campos enviados da fase atual;
+    2. Valida a Regra C (Trava de Fase);
+    3. Se aprovada, dispara as Regras A e B nos ativos vinculados e avança para a próxima fase (ou conclui o chamado).
+    """
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not row:
+            return {"ok": False, "errors": ["Chamado não encontrado."], "rule_logs": []}
+
+        state = json.loads(row["state_json"] or "{}")
+        phases = state.get("phases", [])
+        if not (0 <= phase_index < len(phases)):
+            return {"ok": False, "errors": ["Fase inválida."], "rule_logs": []}
+
+        if int(row["current_phase_index"] or 0) != phase_index:
+            return {"ok": False, "errors": ["Esta fase não é a fase atual do chamado."], "rule_logs": []}
+        if str(row["status"]) in ("concluido", "cancelado"):
+            return {"ok": False, "errors": ["O chamado já está encerrado."], "rule_logs": []}
+        for prior in phases[:phase_index]:
+            if prior.get("status") != "concluida":
+                return {"ok": False, "errors": ["Conclua as fases anteriores antes desta fase."], "rule_logs": []}
+
+        ph = phases[phase_index]
+        if ph.get("status") == "concluida":
+            return {"ok": False, "errors": ["Esta fase já foi concluída."], "rule_logs": []}
+
+        checked_set = set(checked_task_ids)
+        for task in ph.get("tasks", []):
+            was_done = bool(task.get("done"))
+            is_done = task["id"] in checked_set
+            task["done"] = is_done
+            if is_done and not was_done:
+                task["done_at"] = ts
+                task["done_by"] = technician
+            elif not is_done:
+                task["done_at"] = ""
+                task["done_by"] = ""
+        ph["field_values"] = field_values
+        ph["phase_notes"] = phase_notes.strip()
+
+        # 1. Validação da Regra C (Trava de avanço de fase)
+        validation_errors = validate_phase_completion(ph)
+        if validation_errors:
+            return {"ok": False, "errors": validation_errors, "rule_logs": []}
+
+        required_types = set(state.get("required_asset_types", []))
+        is_delivery = any(rule.get("movement_type", "").strip().casefold() == "entrega" for rule in ph.get("rules", []))
+        if is_delivery or (required_types and phase_index == len(phases) - 1):
+            linked_types = {item["slug"] for item in conn.execute("""
+                SELECT et.slug FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
+                JOIN entity_types et ON et.id = a.type_id WHERE ta.ticket_id = ?
+            """, (ticket_id,))}
+            if not linked_types or not required_types.issubset(linked_types):
+                return {"ok": False, "errors": [
+                    "Vincule pelo menos um ativo de cada tipo exigido pelo modelo antes de concluir a entrega."
+                ], "rule_logs": []}
+
+        # 2. Marca a fase como concluída
+        ph["status"] = "concluida"
+        ph["completed_at"] = ts
+        ph["completed_by"] = technician
+
+        # 3. Executa Regras Automáticas A e B nos ativos vinculados
+        try:
+            rule_logs = execute_phase_rules(
+                conn=conn,
+                ticket_id=ticket_id,
+                external_ref=row["external_ref"],
+                phase_state=ph,
+                technician=technician,
+            )
+        except ValueError as exc:
+            conn.rollback()
+            return {"ok": False, "errors": [str(exc)], "rule_logs": []}
+        ph["rules_execution_log"] = rule_logs
+
+        timeline = state.setdefault("timeline", [])
+        timeline.insert(
+            0,
+            {
+                "timestamp": ts,
+                "actor": technician,
+                "message": f"Fase '{ph['title']}' concluída.",
+            },
+        )
+        for rlog in rule_logs:
+            timeline.insert(
+                0,
+                {
+                    "timestamp": ts,
+                    "actor": "Regra Automática",
+                    "message": rlog,
+                },
+            )
+
+        # 4. Avança para a próxima fase ou conclui o chamado se era a última
+        next_index = phase_index + 1
+        new_ticket_status = str(row["status"])
+        completed_at = row["completed_at"]
+
+        if next_index < len(phases):
+            if phases[next_index].get("status") == "pendente":
+                phases[next_index]["status"] = "em_andamento"
+            current_idx_to_save = next_index
+        else:
+            current_idx_to_save = phase_index
+            new_ticket_status = "concluido"
+            completed_at = ts
+            timeline.insert(
+                0,
+                {
+                    "timestamp": ts,
+                    "actor": technician,
+                    "message": "Todas as fases foram concluídas! Atendimento encerrado com sucesso.",
+                },
+            )
+
+        conn.execute(
+            """
+            UPDATE tickets
+            SET status = ?, current_phase_index = ?, state_json = ?, updated_at = ?, completed_at = ?
+            WHERE id = ?
+            """,
+            (
+                new_ticket_status,
+                current_idx_to_save,
+                json.dumps(state, ensure_ascii=False),
+                ts,
+                completed_at,
+                ticket_id,
+            ),
+        )
+
+        return {
+            "ok": True,
+            "errors": [],
+            "rule_logs": rule_logs,
+            "ticket_completed": new_ticket_status == "concluido",
+            "next_phase_index": current_idx_to_save,
+        }
+
+
+def update_ticket_status_and_notes(
+    ticket_id: int,
+    status: str,
+    notes: str,
+    technician: str,
+) -> None:
+    if status not in ("em_andamento", "pausado", "concluido", "cancelado"):
+        raise ValueError("Selecione um status válido.")
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status, state_json, completed_at FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not row:
+            raise ValueError("Chamado não encontrado.")
+        state = json.loads(row["state_json"] or "{}")
+        if row["status"] == "concluido" and status != "concluido":
+            raise ValueError("Um chamado concluído fica no histórico. Abra um novo atendimento.")
+        if row["status"] == "cancelado" and status in ("em_andamento", "pausado"):
+            linked = conn.execute("SELECT asset_id FROM ticket_assets WHERE ticket_id = ?", (ticket_id,)).fetchall()
+            if any(not get_available_asset(conn, item["asset_id"], type_slugs=state.get("required_asset_types", []))
+                   for item in linked):
+                raise ValueError("Um ativo deste chamado não pode ser reservado novamente. Abra um novo atendimento.")
+        if status == "concluido":
+            phases = state.get("phases", [])
+            unfinished = [phase.get("title", "Fase") for phase in phases if phase.get("status") != "concluida"]
+            if unfinished:
+                raise ValueError("Não é possível concluir: há fases pendentes: " + ", ".join(unfinished))
+        if status != row["status"]:
+            state.setdefault("timeline", []).insert(
+                0,
+                {
+                    "timestamp": ts,
+                    "actor": technician,
+                    "message": f"Status do chamado alterado de '{row['status']}' para '{status}'.",
+                },
+            )
+        comp_at = (row["completed_at"] or ts) if status == "concluido" else None
+        conn.execute(
+            "UPDATE tickets SET status = ?, notes = ?, state_json = ?, updated_at = ?, completed_at = ? WHERE id = ?",
+            (status, notes.strip(), json.dumps(state, ensure_ascii=False), ts, comp_at, ticket_id),
+        )
+
+
+def delete_ticket(ticket_id: int) -> List[str]:
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = conn.execute("SELECT status FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket:
+            raise ValueError("Chamado não encontrado.")
+        if ticket["status"] in ("concluido", "cancelado") or conn.execute("""
+            SELECT 1 FROM ticket_assets WHERE ticket_id = ?
+            UNION ALL SELECT 1 FROM asset_movements WHERE ticket_id = ? LIMIT 1
+        """, (ticket_id, ticket_id)).fetchone():
+            raise ValueError("Este chamado fica no histórico. Cancele-o se ainda estiver aberto.")
+        att_rows = conn.execute(
+            "SELECT stored_filename FROM attachments WHERE owner_type = 'ticket' AND owner_id = ?",
+            (ticket_id,),
+        ).fetchall()
+        stored_files = [str(r["stored_filename"]) for r in att_rows]
+        conn.execute("DELETE FROM attachments WHERE owner_type = 'ticket' AND owner_id = ?", (ticket_id,))
+        conn.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
+        return stored_files
+
+
+def _append_timeline_in_conn(conn, ticket_id: int, actor: str, message: str) -> None:
+    ts = now_iso()
+    row = conn.execute("SELECT state_json FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+    if not row:
+        return
+    state = json.loads(row["state_json"] or "{}")
+    state.setdefault("timeline", []).insert(
+        0,
+        {"timestamp": ts, "actor": actor, "message": message},
+    )
+    conn.execute(
+        "UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(state, ensure_ascii=False), ts, ticket_id),
+    )
+
+
+# =====================================================================
+# 5. ANEXOS E FOTOS DO CHAMADO
+# =====================================================================
+def add_ticket_attachment(
+    ticket_id: int,
+    original_filename: str,
+    stored_filename: str,
+    mime_type: str,
+    file_size: int,
+    description: str,
+    uploaded_by: str,
+) -> int:
+    ts = now_iso()
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO attachments
+            (owner_type, owner_id, original_filename, stored_filename, mime_type,
+             file_size, description, uploaded_by, created_at)
+            VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (ticket_id, original_filename, stored_filename, mime_type, file_size, description.strip(), uploaded_by, ts),
+        )
+        _append_timeline_in_conn(conn, ticket_id, uploaded_by, f"Anexo adicionado ao chamado: '{original_filename}'.")
+        return int(cur.lastrowid)
+
+
+def get_ticket_attachment(attachment_id: int) -> Optional[Dict[str, Any]]:
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM attachments WHERE id = ? AND owner_type = 'ticket'",
+            (attachment_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def delete_ticket_attachment(ticket_id: int, attachment_id: int) -> Optional[Dict[str, Any]]:
+    att = get_ticket_attachment(attachment_id)
+    if not att or int(att["owner_id"]) != ticket_id:
+        return None
+    with db_session() as conn:
+        conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
+    return att

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  @media print {
+    header, footer, #toast-container, .no-print { display: none !important; }
+    main { max-width: none !important; padding: 0 !important; }
+    body { background: white !important; }
+  }
+  .qr-label { break-inside: avoid; page-break-inside: avoid; }
+</style>
+
+<div class="no-print flex items-center justify-between gap-3 mb-5">
+  <div>
+    <p class="text-xs font-bold uppercase text-blue-700">Etiquetas</p>
+    <h1 class="text-2xl font-bold text-slate-900">QR Codes dos ativos</h1>
+  </div>
+  <div class="flex gap-2">
+    <button onclick="window.print()" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-bold">Imprimir</button>
+    <a href="/armazenamento" class="px-4 py-2 rounded-lg border border-slate-300 text-sm font-bold">Voltar</a>
+  </div>
+</div>
+
+<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 print:grid-cols-3">
+  {% for asset in assets %}
+  <article class="qr-label border-2 border-slate-900 rounded-lg p-3 text-center bg-white">
+    <img src="data:image/png;base64,{{ asset.qr_base64 }}" alt="QR Code do ativo {{ asset.tag_code }}" class="w-36 h-36 mx-auto" />
+    <div class="mt-2 font-mono text-sm font-bold break-all">{{ asset.tag_code }}</div>
+    <div class="text-xs text-slate-700 mt-1 break-words">{{ asset.display_name }}</div>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

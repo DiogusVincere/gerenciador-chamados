@@ -1,0 +1,635 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="space-y-6">
+
+  <!-- Cabeçalho e Abas -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold text-slate-900">Motor Modular de Configurações (Sem Código)</h1>
+        <p class="text-xs sm:text-sm text-slate-500">
+          Crie ou edite tipos de ativo, campos personalizados, status, árvores de hierarquia e técnicos da equipe. Arraste pelo ícone <strong class="text-slate-700">&#9776;</strong> para mudar a ordem.
+        </p>
+      </div>
+
+      <!-- Abas de Navegação -->
+      <div class="flex flex-wrap gap-1.5 bg-slate-100 p-1.5 rounded-xl self-start">
+        <a href="/configuracao?tab=tipos"
+           class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition {{ 'bg-white text-blue-700 shadow-sm' if tab == 'tipos' else 'text-slate-600 hover:text-slate-900' }}">
+          1. Tipos de Ativo & Campos
+        </a>
+        <a href="/configuracao?tab=hierarquias"
+           class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition {{ 'bg-white text-blue-700 shadow-sm' if tab == 'hierarquias' else 'text-slate-600 hover:text-slate-900' }}">
+          2. Hierarquias (Setores / Operadoras)
+        </a>
+        <a href="/configuracao?tab=geral"
+           class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition {{ 'bg-white text-blue-700 shadow-sm' if tab == 'geral' else 'text-slate-600 hover:text-slate-900' }}">
+          3. Equipe & Pasta Local
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- ABA 1: TIPOS DE ATIVO, CAMPOS DINÂMICOS E STATUS                          -->
+  <!-- ========================================================================= -->
+  {% if tab == 'tipos' %}
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Coluna Esquerda (4 cols): Lista de Tipos de Ativo + Criar Novo Tipo -->
+    <div class="lg:col-span-4 space-y-5">
+
+      <!-- Lista de Tipos de Ativo Reordenável -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-base font-bold text-slate-900">Tipos de Ativo</h2>
+          <span class="text-[11px] text-slate-400">Arraste &#9776; p/ ordenar</span>
+        </div>
+
+        <div class="space-y-2" data-sortable-url="/configuracao/tipos/reordenar" data-sortable-mode="ids">
+          {% for et in entity_types %}
+            <div data-sort-item="{{ et.id }}"
+                 class="flex items-center justify-between gap-2 p-3 rounded-xl border transition {{ 'bg-blue-50/80 border-blue-400 ring-1 ring-blue-300' if selected_type and selected_type.id == et.id else 'bg-slate-50 border-slate-200 hover:border-slate-300' }}">
+              <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-1 text-base leading-none" title="Arraste para reordenar">&#9776;</span>
+                <a href="/configuracao?tab=tipos&type_id={{ et.id }}" class="truncate flex-1 block">
+                  <div class="font-bold text-sm text-slate-900 truncate">{{ et.name }}</div>
+                  <div class="text-[11px] text-slate-500">
+                    {{ et.fields|length }} campos &bull; {{ et.statuses|length }} status &bull; {{ et.assets_count }} ativo(s)
+                  </div>
+                </a>
+              </div>
+              <a href="/configuracao?tab=tipos&type_id={{ et.id }}"
+                 class="px-2.5 py-1 rounded-lg text-xs font-semibold {{ 'bg-blue-600 text-white' if selected_type and selected_type.id == et.id else 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100' }}">
+                Configurar
+              </a>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Formulário: Criar Novo Tipo de Ativo -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">+ Criar Novo Tipo de Ativo</h3>
+        <form action="/configuracao/tipos/novo" method="post" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Tipo de Ativo *</label>
+            <input type="text" name="name" required placeholder="Ex: Rádio Comunicador, Antena Starlink, Notebook..."
+                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Ícone / Categoria Visual</label>
+            <select name="icon" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:border-blue-500 focus:outline-none">
+              <option value="smartphone">Celular / Smartphone</option>
+              <option value="sim-card">Chip SIM / Linha</option>
+              <option value="router">Modem / Roteador / Antena</option>
+              <option value="laptop">Notebook / Computador</option>
+              <option value="headphones">Acessório / Periférico</option>
+              <option value="box">Equipamento Geral</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Descrição Curta</label>
+            <textarea name="description" rows="2" placeholder="Para que serve este tipo de ativo..."
+                      class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"></textarea>
+          </div>
+          <button type="submit"
+                  class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition">
+            Criar Tipo de Ativo
+          </button>
+        </form>
+      </div>
+
+    </div>
+
+    <!-- Coluna Direita (8 cols): Editor de Campos e Status do Tipo Selecionado -->
+    <div class="lg:col-span-8 space-y-6">
+      {% if selected_type %}
+
+        <!-- Cabeçalho do Tipo Selecionado (Editar Nome/Descrição ou Excluir) -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5" x-data="{ editingMeta: false }">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Tipo de Ativo Selecionado</span>
+              </div>
+              <h2 class="text-xl font-bold text-slate-900 mt-1">{{ selected_type.name }}</h2>
+              <p class="text-xs text-slate-500">{{ selected_type.description or 'Sem descrição definida.' }}</p>
+            </div>
+
+            <div class="flex items-center gap-2 self-start">
+              <button @click="editingMeta = !editingMeta" type="button"
+                      class="px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700">
+                Renomear / Editar
+              </button>
+              <form action="/configuracao/tipos/{{ selected_type.id }}/excluir" method="post"
+                    onsubmit="return confirm('Tem certeza que deseja excluir o tipo {{ selected_type.name }}?');">
+                <button type="submit"
+                        class="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700">
+                  Excluir Tipo
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Formulário Expansível para Renomear o Tipo -->
+          <form x-show="editingMeta" x-transition action="/configuracao/tipos/{{ selected_type.id }}/editar" method="post"
+                class="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Tipo</label>
+              <input type="text" name="name" value="{{ selected_type.name }}" required
+                     class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Ícone</label>
+              <input type="text" name="icon" value="{{ selected_type.icon }}"
+                     class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Descrição</label>
+              <input type="text" name="description" value="{{ selected_type.description }}"
+                     class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div class="sm:col-span-3 flex justify-end gap-2">
+              <button type="button" @click="editingMeta = false" class="px-3 py-1.5 rounded-lg text-xs text-slate-600">Cancelar</button>
+              <button type="submit" class="px-4 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">Salvar Alterações</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- SEÇÃO A: CAMPOS PERSONALIZADOS DO TIPO DE ATIVO -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5"
+             x-data="{
+               fieldKey: '',
+               fieldLabel: '',
+               fieldType: 'text',
+               fieldRequired: false,
+               fieldShowTable: true,
+               fieldPlaceholder: '',
+               fieldOptions: '',
+               loadFieldForEdit(f) {
+                 this.fieldKey = f.key;
+                 this.fieldLabel = f.label;
+                 this.fieldType = f.field_type;
+                 this.fieldRequired = !!f.required;
+                 this.fieldShowTable = !!f.show_in_table;
+                 this.fieldPlaceholder = f.placeholder || '';
+                 this.fieldOptions = (f.options || []).join(', ');
+                 document.getElementById('form-campo-dinamico').scrollIntoView({ behavior: 'smooth' });
+               },
+               resetFieldForm() {
+                 this.fieldKey = '';
+                 this.fieldLabel = '';
+                 this.fieldType = 'text';
+                 this.fieldRequired = false;
+                 this.fieldShowTable = true;
+                 this.fieldPlaceholder = '';
+                 this.fieldOptions = '';
+               }
+             }">
+
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Campos Personalizados de "{{ selected_type.name }}"</h3>
+              <p class="text-xs text-slate-500">
+                Estes campos aparecerão automaticamente no cadastro, na busca e nas fichas dos ativos deste tipo. Arraste &#9776; para mudar a ordem.
+              </p>
+            </div>
+            <span class="text-xs font-semibold text-slate-500">{{ selected_type.fields|length }} campo(s)</span>
+          </div>
+
+          <!-- Lista Reordenável de Campos -->
+          {% if selected_type.fields %}
+            <div class="space-y-2"
+                 data-sortable-url="/configuracao/tipos/{{ selected_type.id }}/campos/reordenar"
+                 data-sortable-mode="keys">
+              {% for f in selected_type.fields %}
+                <div data-sort-item="{{ f.key }}"
+                     class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-slate-300 transition">
+                  <div class="flex items-start sm:items-center gap-3">
+                    <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-1 text-lg leading-none" title="Arraste para reordenar">&#9776;</span>
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-bold text-sm text-slate-900">{{ f.label }}</span>
+                        <span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 font-medium">
+                          {% if f.field_type == 'text' %}Texto Curto
+                          {% elif f.field_type == 'number' %}Número
+                          {% elif f.field_type == 'date' %}Data
+                          {% elif f.field_type == 'select' %}Lista de Opções
+                          {% elif f.field_type == 'boolean' %}Sim / Não
+                          {% elif f.field_type == 'textarea' %}Texto Longo
+                          {% else %}{{ f.field_type }}{% endif %}
+                        </span>
+                        {% if f.required %}
+                          <span class="text-[11px] px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-semibold">Obrigatório</span>
+                        {% endif %}
+                        {% if f.show_in_table %}
+                          <span class="text-[11px] px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-medium">Visível na Tabela</span>
+                        {% endif %}
+                      </div>
+                      {% if f.options or f.placeholder %}
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                          {% if f.options %}Opções: {{ f.options|join(', ') }}{% endif %}
+                          {% if f.options and f.placeholder %} &bull; {% endif %}
+                          {% if f.placeholder %}Dica no campo: "{{ f.placeholder }}"{% endif %}
+                        </div>
+                      {% endif %}
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2 self-end sm:self-center">
+                    <button type="button"
+                            @click='loadFieldForEdit({{ f | tojson }})'
+                            class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+                      Editar
+                    </button>
+                    <form action="/configuracao/tipos/{{ selected_type.id }}/campos/{{ f.key }}/excluir" method="post"
+                          onsubmit="return confirm('Remover o campo {{ f.label }}?');">
+                      <button type="submit"
+                              class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-xs font-semibold text-rose-700">
+                        Excluir
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="p-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-sm text-slate-500">
+              Nenhum campo personalizado ainda. Adicione o primeiro campo abaixo!
+            </div>
+          {% endif %}
+
+          <!-- Formulário Adicionar / Editar Campo -->
+          <form id="form-campo-dinamico"
+                action="/configuracao/tipos/{{ selected_type.id }}/campos/salvar"
+                method="post"
+                class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h4 class="text-sm font-bold text-slate-900" x-text="fieldKey ? 'Editando Campo: ' + fieldLabel : '+ Adicionar Novo Campo em {{ selected_type.name }}'"></h4>
+              <button type="button" x-show="fieldKey" @click="resetFieldForm()" class="text-xs text-blue-600 hover:underline">
+                Cancelar edição (Criar novo)
+              </button>
+            </div>
+
+            <input type="hidden" name="existing_key" :value="fieldKey" />
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Campo (Rótulo) *</label>
+                <input type="text" name="label" x-model="fieldLabel" required
+                       placeholder="Ex: IMEI 1, ICCID, Operadora, Franquia GB..."
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:border-blue-500 focus:outline-none" />
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Tipo de Dado *</label>
+                <select name="field_type" x-model="fieldType"
+                        class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:border-blue-500 focus:outline-none">
+                  <option value="text">Texto Curto (IMEI, Serial, Telefone, Modelo)</option>
+                  <option value="select">Lista de Opções (Ex: Vivo, Claro, TIM)</option>
+                  <option value="number">Número (Ex: Valor, GB, Quantidade)</option>
+                  <option value="date">Data (Ex: Compra, Vencimento Garantia)</option>
+                  <option value="boolean">Sim / Não (Caixa de Marcação)</option>
+                  <option value="textarea">Texto Longo / Observações</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Opções quando for Lista de Opções (select) -->
+            <div x-show="fieldType === 'select'" x-transition>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Opções da Lista (separadas por vírgula) *</label>
+              <input type="text" name="options_raw" x-model="fieldOptions"
+                     placeholder="Ex: Vivo, Claro, TIM, Starlink"
+                     class="w-full rounded-xl border border-blue-300 px-3 py-2 text-sm bg-white focus:border-blue-500 focus:outline-none" />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Texto de Ajuda (Placeholder)</label>
+                <input type="text" name="placeholder" x-model="fieldPlaceholder"
+                       placeholder="Ex: Digite os 15 dígitos do IMEI"
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white focus:border-blue-500 focus:outline-none" />
+              </div>
+
+              <div class="flex flex-wrap items-center gap-4 pt-4">
+                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input type="checkbox" name="required" value="1" x-model="fieldRequired" class="rounded text-blue-600 w-4 h-4" />
+                  <span>Campo Obrigatório</span>
+                </label>
+                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input type="checkbox" name="show_in_table" value="1" x-model="fieldShowTable" class="rounded text-blue-600 w-4 h-4" />
+                  <span>Mostrar na Tabela de Busca</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex justify-end pt-2">
+              <button type="submit"
+                      class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition"
+                      x-text="fieldKey ? 'Atualizar Campo' : '+ Adicionar Campo'">
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- SEÇÃO B: STATUS CONFIGURÁVEIS DO TIPO DE ATIVO -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Status Possíveis de "{{ selected_type.name }}"</h3>
+              <p class="text-xs text-slate-500">Defina as situações que este ativo pode assumir (usadas também nas Regras Automáticas dos chamados).</p>
+            </div>
+          </div>
+
+          <div class="space-y-2"
+               data-sortable-url="/configuracao/tipos/{{ selected_type.id }}/status/reordenar"
+               data-sortable-mode="keys">
+            {% for st in selected_type.statuses %}
+              <div data-sort-item="{{ st.key }}"
+                   class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="flex items-center gap-3">
+                  <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-0.5 text-base leading-none">&#9776;</span>
+                  <span class="px-2.5 py-1 rounded-full text-xs font-bold
+                    {% if st.color == 'emerald' %}bg-emerald-100 text-emerald-800
+                    {% elif st.color == 'blue' %}bg-blue-100 text-blue-800
+                    {% elif st.color == 'amber' %}bg-amber-100 text-amber-800
+                    {% elif st.color == 'rose' %}bg-rose-100 text-rose-800
+                    {% elif st.color == 'purple' %}bg-purple-100 text-purple-800
+                    {% else %}bg-slate-200 text-slate-800{% endif %}">
+                    {{ st.label }}
+                  </span>
+                  {% if st.is_default %}
+                    <span class="text-[11px] px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-semibold">Status Inicial Padrão</span>
+                  {% endif %}
+                </div>
+
+                <form action="/configuracao/tipos/{{ selected_type.id }}/status/{{ st.key }}/excluir" method="post"
+                      onsubmit="return confirm('Remover o status {{ st.label }}?');">
+                  <button type="submit" class="text-xs text-rose-600 hover:underline font-semibold">Remover</button>
+                </form>
+              </div>
+            {% endfor %}
+          </div>
+
+          <!-- Adicionar Novo Status -->
+          <form action="/configuracao/tipos/{{ selected_type.id }}/status/salvar" method="post"
+                class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Novo Status *</label>
+              <input type="text" name="label" required placeholder="Ex: Aguardando Chip, Emprestado, Furto/Sinistro..."
+                     class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Cor da Etiqueta</label>
+              <select name="color" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                <option value="emerald">Verde (Disponível / OK)</option>
+                <option value="blue">Azul (Em Uso / Ativo)</option>
+                <option value="amber">Amarelo (Manutenção / Alerta)</option>
+                <option value="purple">Roxo (Reservado / Triagem)</option>
+                <option value="rose">Vermelho (Baixado / Bloqueado)</option>
+                <option value="slate">Cinza (Neutro)</option>
+              </select>
+            </div>
+            <div>
+              <button type="submit" class="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">
+                + Adicionar Status
+              </button>
+            </div>
+          </form>
+        </div>
+
+      {% endif %}
+    </div>
+
+  </div>
+  {% endif %}
+
+  <!-- ========================================================================= -->
+  <!-- ABA 2: HIERARQUIAS LIVRES EM ÁRVORE (Ex: Unidade > Setor, Operadoras)     -->
+  <!-- ========================================================================= -->
+  {% if tab == 'hierarquias' %}
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6"
+       x-data="{
+         editNodeId: '',
+         editNodeName: '',
+         editNodeCode: '',
+         editNodeParent: '',
+         loadNode(n) {
+           this.editNodeId = n.id;
+           this.editNodeName = n.name;
+           this.editNodeCode = n.code || '';
+           this.editNodeParent = n.parent_id || '';
+         },
+         resetNode() {
+           this.editNodeId = '';
+           this.editNodeName = '';
+           this.editNodeCode = '';
+           this.editNodeParent = '';
+         }
+       }">
+
+    <!-- Coluna Esquerda (4 cols): Escolha da Árvore + Formulário Criar/Editar Nó -->
+    <div class="lg:col-span-4 space-y-5">
+
+      <!-- Seletor de Árvores Existentes -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <h2 class="text-base font-bold text-slate-900 mb-2">Árvores de Hierarquia</h2>
+        <p class="text-xs text-slate-500 mb-3">
+          Você pode ter várias árvores (ex: <strong>Localização / Setor</strong>, <strong>Operadoras & Contratos</strong>, <strong>Centro de Custo</strong>).
+        </p>
+        <div class="space-y-1.5">
+          {% for tname in tree_names %}
+            <a href="/configuracao?tab=hierarquias&tree={{ tname | urlencode }}"
+               class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white' if tname == selected_tree else 'bg-slate-100 text-slate-700 hover:bg-slate-200' }}">
+              <span>{{ tname }}</span>
+              <span class="text-xs px-2 py-0.5 rounded-full {{ 'bg-blue-700 text-white' if tname == selected_tree else 'bg-white text-slate-600' }}">
+                {{ trees.get(tname, [])|length }} itens
+              </span>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Formulário Adicionar / Editar Item na Hierarquia -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-bold text-slate-900" x-text="editNodeId ? 'Editando: ' + editNodeName : '+ Adicionar Item na Hierarquia'"></h3>
+          <button type="button" x-show="editNodeId" @click="resetNode()" class="text-xs text-blue-600 hover:underline">Cancelar</button>
+        </div>
+
+        <form action="/configuracao/hierarquias/salvar" method="post" class="space-y-3">
+          <input type="hidden" name="node_id" :value="editNodeId" />
+          <input type="hidden" name="tree_name" value="{{ selected_tree }}" />
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do item (CR, unidade, setor, sala ou operadora) *</label>
+            <input type="text" name="name" x-model="editNodeName" required
+                   placeholder="Ex: CEPACOL ARLEGICA"
+                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Dentro de qual Item Pai? (Nível Superior)</label>
+            <select name="parent_id" x-model="editNodeParent"
+                    class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+              <option value="">-- Nível Raiz (Topo da Árvore) --</option>
+              {% for node in trees.get(selected_tree, []) %}
+                <option value="{{ node.id }}">{{ node.full_path }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Código do CR ou sigla</label>
+            <input type="text" name="code" x-model="editNodeCode"
+                   placeholder="Ex: 0509"
+                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+
+          <div x-show="!editNodeId" class="pt-1 border-t border-slate-100">
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Criar uma nova lista, como Centros de Custo (CR)</label>
+            <input type="text" name="new_tree_name"
+                   placeholder="Deixe em branco para usar '{{ selected_tree }}'"
+                   class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs" />
+          </div>
+
+          <button type="submit"
+                  class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition"
+                  x-text="editNodeId ? 'Salvar Alterações' : '+ Adicionar na Árvore'">
+          </button>
+        </form>
+      </div>
+
+    </div>
+
+    <!-- Coluna Direita (8 cols): Visualização em Árvore Reordenável -->
+    <div class="lg:col-span-8">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Estrutura da Árvore: {{ selected_tree }}</h2>
+            <p class="text-xs text-slate-500">Arraste pelo ícone &#9776; para organizar a ordem de exibição.</p>
+          </div>
+          <span class="text-xs font-semibold text-slate-500">{{ trees.get(selected_tree, [])|length }} registro(s)</span>
+        </div>
+
+        {% set current_nodes = trees.get(selected_tree, []) %}
+        {% if current_nodes %}
+          <div class="space-y-2"
+               data-sortable-url="/configuracao/hierarquias/reordenar"
+               data-sortable-mode="ids">
+            {% for node in current_nodes %}
+              <div data-sort-item="{{ node.id }}"
+                   style="margin-left: {{ node.depth * 24 }}px"
+                   class="flex items-center justify-between gap-3 p-3 rounded-xl border {{ 'bg-slate-50 border-slate-300' if node.depth == 0 else 'bg-white border-slate-200' }}">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-0.5 text-base leading-none">&#9776;</span>
+                  <div>
+                    <div class="flex items-center gap-2">
+                      {% if node.depth > 0 %}
+                        <span class="text-slate-400 text-xs">&hookrightarrow;</span>
+                      {% endif %}
+                      <span class="font-bold text-sm text-slate-900">{{ node.name }}</span>
+                      {% if node.code %}
+                        <span class="text-[11px] px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono">{{ node.code }}</span>
+                      {% endif %}
+                    </div>
+                    <div class="text-[11px] text-slate-400">{{ node.full_path }}</div>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <button type="button"
+                          @click='loadNode({{ node | tojson }})'
+                          class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+                    Editar
+                  </button>
+                  <form action="/configuracao/hierarquias/{{ node.id }}/excluir" method="post"
+                        onsubmit="return confirm('Excluir {{ node.name }} e seus subitens?');">
+                    <input type="hidden" name="tree_name" value="{{ selected_tree }}" />
+                    <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                      Excluir
+                    </button>
+                  </form>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="p-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-sm text-slate-500">
+            Nenhum item cadastrado nesta árvore ainda.
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+  </div>
+  {% endif %}
+
+  <!-- ========================================================================= -->
+  <!-- ABA 3: CONFIGURAÇÕES GERAIS, EQUIPE DE TÉCNICOS E PASTA DE DADOS LOCAL    -->
+  <!-- ========================================================================= -->
+  {% if tab == 'geral' %}
+  <div class="max-w-3xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">
+    <div>
+      <h2 class="text-lg font-bold text-slate-900">Configurações Gerais, Equipe e Pasta de Dados</h2>
+      <p class="text-xs text-slate-500">
+        Defina os nomes dos colegas da equipe (para selecionar no topo da tela quem está fazendo cada chamado/movimentação) e o caminho da pasta onde o banco SQLite e os anexos ficam salvos.
+      </p>
+    </div>
+
+    <form action="/configuracao/geral/salvar" method="post" class="space-y-4">
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1">Título do Sistema no Topo</label>
+        <input type="text" name="system_title" value="{{ settings.system_title }}" required
+               class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1">
+          Nomes dos Técnicos da Equipe (separados por vírgula) *
+        </label>
+        <input type="text" name="team_members_raw" value="{{ settings.team_members | join(', ') }}" required
+               placeholder="Ex: Paulo, Carlos, Fernanda, Plantão"
+               class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+        <p class="text-[11px] text-slate-500 mt-1">
+          Estes nomes aparecem no seletor rápido "Técnico" na barra superior de todas as telas.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Quantidade de Ativos por Página (Paginação)</label>
+          <input type="number" name="items_per_page" value="{{ settings.items_per_page }}" min="10" max="200"
+                 class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Caminho da Pasta de Dados Local (`config.json`)</label>
+          <input type="text" name="data_dir" value="{{ config_file.data_dir }}" required
+                 class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono" />
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-1.5 text-slate-600">
+        <div class="font-bold text-slate-800">Caminhos Físicos Atuais no seu Windows:</div>
+        <div>&bull; Pasta de Dados: <code class="text-slate-900 font-semibold">{{ resolved_data_dir }}</code></div>
+        <div>&bull; Banco SQLite (WAL): <code class="text-slate-900 font-semibold">{{ resolved_db_path }}</code></div>
+        <div>&bull; Para fazer backup manual a qualquer momento, basta copiar a pasta acima!</div>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit"
+                class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition">
+          Salvar Configurações Gerais
+        </button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+</div>
+
+{% endblock %}

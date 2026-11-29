@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block content %}
+{% set values = form_values if form_values is defined else {} %}
+<div class="max-w-5xl mx-auto space-y-5">
+  <div class="flex items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900">{{ 'Editar ativo' if is_edit else 'Cadastrar em lote' if batch else 'Novo ativo' }}</h1>
+    </div>
+    <a href="{{ '/ativos/' ~ asset.id if is_edit else '/ativos' }}" class="text-sm font-bold text-slate-600 hover:text-slate-900">Cancelar</a>
+  </div>
+
+  {% if not is_edit and selected_type and intake.batch_allowed %}
+  <a href="/ativos/novo?type_id={{ selected_type.id }}{% if not batch %}&amp;lote=true{% endif %}"
+     class="inline-block rounded-lg border border-blue-200 bg-white px-4 py-2 text-sm font-bold text-blue-700">
+    {{ 'Cadastrar um item' if batch else 'Cadastrar em lote' }}
+  </a>
+  {% endif %}
+
+  <form method="post" action="{{ '/ativos/' ~ asset.id ~ '/editar' if is_edit else '/ativos/novo' }}" class="space-y-5">
+    <section class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <h2 class="font-bold text-slate-900">Identificação</h2>
+
+      {% if not is_edit %}
+      {% if batch %}<input type="hidden" name="fixed_batch" value="1" />{% endif %}
+      <p class="text-sm text-slate-600">A entrada é feita em estoque. O responsável é informado na entrega.</p>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Tipo de ativo *</label>
+        <select name="type_id" onchange="window.location.href='/ativos/novo?type_id='+this.value{% if batch %}+'&amp;lote=true'{% endif %}" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+          {% for type in entity_types %}
+            <option value="{{ type.id }}" {% if selected_type and selected_type.id == type.id %}selected{% endif %}>{{ type.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% else %}
+      <input type="hidden" name="fixed_asset_type_id" value="{{ asset.type_id }}" />
+      <div class="text-sm"><span class="text-slate-500">Tipo:</span> <strong>{{ asset.type_name }}</strong></div>
+      {% endif %}
+
+      {% if batch %}
+      <div x-data="{ codes: '', get items() { return this.codes.split('\n').map(code => code.trim()).filter(Boolean); } }"
+           x-init="codes = $refs.codes.value">
+        <label for="batch-codes" class="block text-xs font-bold text-slate-600 mb-1">
+          {{ intake.barcode.label if intake.barcode else 'Códigos dos ativos' }} *
+        </label>
+        <p id="batch-help" class="mb-2 text-sm text-slate-600">Use um leitor USB ou Bluetooth configurado para enviar Enter após cada leitura. Você também pode colar um código por linha. Escolha um único modelo por lote.</p>
+        <textarea id="batch-codes" name="fixed_codes" rows="5" required autofocus spellcheck="false"
+                  aria-describedby="batch-help" x-ref="codes" x-model="codes"
+                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ values.get('fixed_codes', '') }}</textarea>
+        <p class="mt-2 text-sm text-slate-600" aria-live="polite"><strong x-text="items.length">0</strong> itens na lista</p>
+        <ol x-show="items.length" class="mt-2 max-h-32 list-decimal overflow-auto pl-8 text-sm">
+          <template x-for="(code, index) in items.slice(0, 500)" :key="index">
+            <li class="break-all" x-text="code"></li>
+          </template>
+        </ol>
+      </div>
+      {% endif %}
+
+      <div class="grid grid-cols-1 gap-4 {{ 'md:grid-cols-2' if not batch else '' }}">
+        {% if not batch %}
+        <div>
+          <label for="asset-code" class="block text-xs font-bold text-slate-600 mb-1">{{ intake.barcode.label if not is_edit and intake.barcode else 'Código / Patrimônio' }} *</label>
+          <input id="asset-code" name="fixed_tag_code" value="{{ asset.tag_code if is_edit else values.get('fixed_tag_code', '') }}" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        {% endif %}
+        <div>
+          <label for="asset-model" class="block text-xs font-bold text-slate-600 mb-1">{{ intake.model.label if not is_edit and intake.model else 'Nome rápido / Modelo' }} *</label>
+          <input id="asset-model" name="fixed_display_name" value="{{ asset.display_name if is_edit else values.get('fixed_display_name', '') }}" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+      </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">CR / Localização</label>
+          <select name="fixed_hierarchy_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+            <option value="">Sem CR ou local informado</option>
+            {% for node in hierarchy_nodes %}
+              <option value="{{ node.id }}" {% if (asset.hierarchy_id == node.id if is_edit else values.get('fixed_hierarchy_id', '') == node.id|string) %}selected{% endif %}>{{ node.full_path }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Observações</label>
+        <textarea name="fixed_notes" rows="3" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ asset.notes if is_edit else values.get('fixed_notes', '') }}</textarea>
+      </div>
+    </section>
+
+    {% set fields = [] %}
+    {% for field in (selected_type.fields if selected_type else []) %}
+      {% if is_edit or (field.key not in intake.deferred_keys and field != intake.barcode and field != intake.model and (not batch or field.key not in intake.individual_keys)) %}
+        {% set _ = fields.append(field) %}
+      {% endif %}
+    {% endfor %}
+    {% if fields %}
+    <section class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <h2 class="font-bold text-slate-900">Campos de {{ selected_type.name }}</h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for field in fields %}
+          {% set required = field.required and field.key not in intake.deferred_keys %}
+          {% set value = asset.custom_data.get(field.key, '') if is_edit else values.get(field.key, '') %}
+          <div class="{{ 'md:col-span-2' if field.field_type == 'textarea' else '' }}">
+            <label class="block text-xs font-bold text-slate-600 mb-1">
+              {{ field.label }}{% if required %} *{% endif %}
+            </label>
+
+            {% if field.field_type == 'select' %}
+              <select name="{{ field.key }}" {% if required %}required{% endif %} class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                <option value="">Selecione...</option>
+                {% for option in field.options or [] %}
+                  <option value="{{ option }}" {% if value|string == option %}selected{% endif %}>{{ option }}</option>
+                {% endfor %}
+              </select>
+            {% elif field.field_type == 'textarea' %}
+              <textarea name="{{ field.key }}" rows="4" {% if required %}required{% endif %} placeholder="{{ field.placeholder or '' }}" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ value }}</textarea>
+            {% elif field.field_type == 'boolean' %}
+              <label class="inline-flex items-center gap-2 h-10">
+                <input type="checkbox" name="{{ field.key }}" value="true" {% if value in [true, 'true', 'True', 1] %}checked{% endif %} class="rounded border-slate-300 text-blue-600" />
+                <span class="text-sm text-slate-700">Sim</span>
+              </label>
+            {% else %}
+              <input type="{{ 'number' if field.field_type == 'number' else 'date' if field.field_type == 'date' else 'text' }}"
+                     name="{{ field.key }}" value="{{ value }}" {% if required %}required{% endif %}
+                     placeholder="{{ field.placeholder or '' }}" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <div class="flex justify-end">
+      <button {% if not selected_type %}disabled{% endif %} class="disabled:opacity-50 px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{{ 'Salvar alterações' if is_edit else 'Cadastrar lote' if batch else 'Cadastrar ativo' }}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

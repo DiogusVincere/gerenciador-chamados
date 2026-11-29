@@ -1,0 +1,254 @@
+# PROGRESSO_ETAPAS.md — Diário de Bordo e Passagem de Bastão entre IAs
+
+> **INSTRUÇÃO PARA A IA ATUAL:** Sempre atualize este arquivo ao terminar sua etapa. Marque o status como `CONCLUÍDA`, liste todos os arquivos criados ou modificados, descreva os endpoints/funções disponíveis para as próximas etapas e anote qualquer observação técnica importante.
+
+---
+
+## Status Geral das Etapas
+
+- [x] **Etapa 0:** Planejamento de Arquitetura e Kit de Coordenação entre IAs (`AGENTS.md`, `PROGRESSO_ETAPAS.md`, `PROMPTS_PARA_OUTRA_IA.md`) — **CONCLUÍDA**
+- [x] **Etapa 1:** Fundação do Projeto, Banco SQLite WAL + Motor de Tipos de Ativo, Campos Dinâmicos e Hierarquias — **CONCLUÍDA**
+- [x] **Etapa 2:** Controle de Ativos (+1.000 itens), Busca Paginada, Movimentações e Anexos/Fotos — **CONCLUÍDA**
+- [x] **Etapa 3:** Construtor Visual de Modelos (Layouts) de Chamado e Motor de Regras (A, B e C) — **CONCLUÍDA**
+- [x] **Etapa 4:** Execução de Chamados (Guia Passo a Passo, Vínculo Múltiplo de Ativos e Disparo de Regras) — **CONCLUÍDA**
+- [x] **Etapa 5:** Exportação/Importação JSON, Excel/CSV, Backup, Etiquetas QR Code e Guia de Rede (Firewall/Tailscale/NSSM) — **CONCLUÍDA**
+
+---
+
+## Registro Detalhado por Etapa
+
+### Etapa 0 — Planejamento e Coordenação
+- **Status:** CONCLUÍDA
+- **Responsável:** Arquiteto Principal (Gemini)
+- **Arquivos criados:** `AGENTS.md`, `PROGRESSO_ETAPAS.md`, `PROMPTS_PARA_OUTRA_IA.md`.
+
+---
+
+### Etapa 1 — Fundação + Motor de Tipos, Campos e Hierarquias
+- **Status:** CONCLUÍDA
+- **Responsável:** Arquiteto Principal (Gemini)
+- **Arquivos criados/modificados:**
+  - `config.json`: Configuração da pasta de dados (`./dados`), host (`0.0.0.0`) e porta (`8000`).
+  - `requirements.txt`: Dependências (`fastapi`, `uvicorn`, `jinja2`, `python-multipart`, `openpyxl`, `qrcode`, `pillow`).
+  - `iniciar.bat`: Script Windows 10/11 que cria a `.venv`, instala dependências, mostra o IP local da rede Wi-Fi/LAN e sobe o servidor FastAPI na porta 8000.
+  - `app/config_loader.py`: Funções `load_config()`, `save_config()`, `get_data_dir()` e `ensure_data_directories()` (garante `dados/`, `dados/anexos/` e `dados/backups/`).
+  - `app/database.py`: Conexão SQLite com `PRAGMA journal_mode=WAL;`, `foreign_keys=ON;`, `busy_timeout=5000;`, context manager `db_session()`, criação das **9 tabelas oficiais** (`app_settings`, `entity_types`, `hierarchy_nodes`, `assets`, `asset_movements`, `ticket_templates`, `tickets`, `ticket_assets`, `attachments`) e seed inicial editável focado em Telefonia e Internet (*Celular Corporativo*, *Chip SIM / Linha Móvel*, *Modem / Roteador 4G/5G*, árvores de hierarquia e 3 modelos de chamado iniciais).
+  - `app/main.py`: Aplicação FastAPI com `lifespan` que inicializa o banco e monta `/static` e o router de `/configuracao`, além da rota `/` (`dashboard.html`).
+  - `app/modules/configuracao/service.py`: CRUD completo de `entity_types`, campos dinâmicos (`fields_schema`), status dinâmicos (`statuses_schema`), árvores de hierarquia (`hierarchy_nodes`), configurações gerais (`app_settings`) e resumo do dashboard.
+  - `app/modules/configuracao/routes.py`: Rotas web e endpoints JSON para o SortableJS (`/configuracao`, `/configuracao/tecnico-atual`, `/configuracao/tipos/*`, `/configuracao/hierarquias/*`, `/configuracao/geral/salvar`).
+  - `app/static/css/custom.css` e `app/static/js/app.js`: Suporte visual e inicializador automático `initSortableLists()` do SortableJS com suporte a mouse e toque mobile (`data-sortable-url`, `data-sortable-mode="ids|keys"`).
+  - `app/static/vendor/`: Bibliotecas front-end locais (`tailwindcss.js`, `htmx.min.js`, `Sortable.min.js`, `alpine.min.js`) com fallback CDN no `base.html`.
+  - `app/templates/base.html`, `app/templates/dashboard.html`, `app/templates/configuracao/index.html`: Interface responsiva completa.
+- **Notas de Handoff IMPORTANTES para a IA da Etapa 2 (`app/modules/ativos/`):**
+  1. **Como obter o banco de dados:** Use `from app.database import db_session, now_iso`.
+  2. **Como obter tipos de ativo, campos e hierarquias prontos:** Você pode importar direto de `from app.modules.configuracao import service as config_service`:
+     - `config_service.list_entity_types()` retorna todos os tipos com `fields` (lista ordenada de dicionários do `fields_schema`) e `statuses` (lista de dicionários do `statuses_schema`).
+     - `config_service.get_entity_type(type_id)` retorna um tipo específico com seus `fields` e `statuses` já desserializados.
+     - `config_service.list_hierarchy_trees()` retorna um dicionário `{tree_name: [nodes...]}` onde cada nó já tem `full_path` (ex: `"Matriz / Sede Principal > TI — Telefonia & Redes (Estoque)"`) e `depth`.
+     - `config_service.get_all_settings()` retorna `system_title`, `team_members` e `items_per_page`.
+  3. **Como saber qual é o técnico logado/selecionado no topo:** Leia o cookie `request.cookies.get("current_technician")` (com fallback para `settings["team_members"][0]`). Passe `settings`, `current_technician` e `active_nav="ativos"` para o contexto de todos os templates que estendem `base.html`.
+  4. **Como armazenar anexos na Etapa 2:** Use `ensure_data_directories()["anexos_dir"]` de `app.config_loader` para salvar os arquivos físicos e grave os metadados na tabela `attachments` (`owner_type='asset'`, `owner_id=asset_id`).
+  5. **Registro no `app/main.py`:** Ao criar `app/modules/ativos/routes.py` com `router = APIRouter(prefix="/ativos", tags=["Ativos"])`, basta incluir `app.include_router(ativos_router)` em `app/main.py`.
+
+---
+
+### Etapa 2 — Controle de Ativos, Movimentações e Anexos
+- **Status:** CONCLUÍDA
+- **Responsável:** GitHub Copilot
+- **Arquivos criados/modificados:**
+  - `app/modules/ativos/service.py`: CRUD dinâmico de ativos, busca paginada no servidor, montagem de dados personalizados, movimentações, histórico e anexos.
+  - `app/modules/ativos/routes.py`: Rotas web para listagem, criação, edição, detalhe, exclusão, movimentações e upload/download/exclusão de anexos.
+  - `app/templates/ativos/index.html`: Busca rápida, filtros por tipo/status/localização e paginação server-side.
+  - `app/templates/ativos/form.html`: Formulário dinâmico baseado em `fields_schema` e `statuses_schema`.
+  - `app/templates/ativos/detail.html`: Dados do ativo, movimentações, anexos e ações operacionais.
+  - `app/main.py`: Inclusão do router `ativos_router` com prefixo `/ativos`.
+- **Rotas e Serviços entregues:**
+  - `GET /ativos`: Lista paginada com filtros `q`, `type_id`, `status`, `hierarchy_id` e `page`.
+  - `GET /ativos/novo`, `POST /ativos/novo`: Cadastro de ativo com campos personalizados.
+  - `GET /ativos/{id}`, `GET /ativos/{id}/editar`, `POST /ativos/{id}/editar`: Visualização e edição.
+  - `POST /ativos/{id}/excluir`: Exclusão do ativo e dados dependentes.
+  - `POST /ativos/{id}/movimentar`: Entrega, devolução, manutenção, troca ou baixa, alterando status, responsável e localização e gravando em `asset_movements`.
+  - `POST /ativos/{id}/anexos`: Upload JPG/PNG/WEBP/PDF até 15 MB em `dados/anexos` com metadados em `attachments`.
+  - `GET /ativos/{id}/anexos/{attachment_id}/ver`: Visualização/download do arquivo.
+  - `POST /ativos/{id}/anexos/{attachment_id}/excluir`: Exclusão do arquivo físico e do metadado.
+- **Como foi testado:** Validação sintática Pylance; `compileall app`; inicialização Uvicorn; `GET /ativos` e `GET /ativos/novo` com status 200; cadastro, detalhe e movimentação por HTTP com status 303/200; limpeza confirmou `COUNT(*)` igual a 0 em `assets`.
+- **Notas para a IA da Etapa 3:**
+  - Use `assets` e `ticket_assets` somente a partir da Etapa 4; nesta etapa não foram alterados os contratos das etapas seguintes.
+  - Para obter tipos configurados use `config_service.list_entity_types()` e `config_service.get_entity_type(type_id)`.
+  - Para obter todos os nós de localização use `config_service.list_hierarchy_trees()`.
+  - Use `request.cookies.get("current_technician")` com fallback às equipes configuradas ao registrar ações futuras.
+  - Os ativos já oferecem dados dinâmicos em `custom_data`, status via `statuses_schema`, histórico em `asset_movements` e arquivos em `attachments`.
+
+---
+
+### Etapa 3 — Construtor Visual de Modelos (Layouts) de Chamado e Regras
+- **Status:** CONCLUÍDA
+- **Responsável:** Arquiteto Principal (Gemini)
+- **Arquivos criados/modificados:**
+  - `app/modules/modelos_chamado/service.py`: CRUD completo de layouts (`ticket_templates`), duplicação em 1 clique, reordenação, gestão de fases (`save_phase`, `delete_phase`, `reorder_phases`), tarefas do checklist (`save_task_in_phase`, `delete_task_from_phase`, `reorder_tasks_in_phase`), campos obrigatórios da fase (`save_field_in_phase`, `delete_field_from_phase`, `reorder_fields_in_phase`) e configurador de regras automáticas A e B (`save_rule_in_phase`, `delete_rule_from_phase`).
+  - `app/modules/modelos_chamado/routes.py`: Rotas sob `/modelos` para listagem, criação, duplicação, exclusão, reordenação via SortableJS e o construtor visual completo `/modelos/{template_id}`.
+  - `app/templates/modelos_chamado/index.html`: Tela de listagem de layouts com resumo de fases, tarefas, regras, papéis de ativos esperados e trilha rápida de fases.
+  - `app/templates/modelos_chamado/editor.html`: Construtor visual em duas colunas com arrastar-e-soltar (SortableJS para fases, tarefas e campos), caixas de dicas/como fazer e configurador visual de Regras Automáticas (A, B e C).
+  - `app/main.py`: Registro do `modelos_router` junto ao `configuracao_router` e `ativos_router`.
+- **Como foi testado:** Teste ASGI automatizado validando `GET /modelos -> 200 OK`, `GET /modelos/1 -> 200 OK` e integração simultânea com `GET /ativos -> 200 OK`.
+- **Notas de Handoff IMPORTANTES para a IA da Etapa 4 (`app/modules/chamados/`):**
+  1. **Como obter os layouts de chamado prontos:** Importe `from app.modules.modelos_chamado import service as modelos_service`:
+     - `modelos_service.list_ticket_templates()` retorna os layouts com `d["structure"]` já normalizado (`expected_asset_roles` e `phases`).
+     - `modelos_service.get_ticket_template(template_id)` retorna um layout específico pronto para gerar a cópia viva `state_json` na tabela `tickets`.
+  2. **Estrutura de `rules` dentro de cada fase (`structure["phases"][i]["rules"]`):**
+     - `trigger`: `"on_phase_complete"`
+     - `target_asset_role`: `"ALL"` ou o nome de um papel específico em `ticket_assets.asset_role` (ex: `"Aparelho Celular"`, `"Chip SIM"`).
+     - `set_status`: chave do novo status para atualizar em `assets.status_key` (vazio se não alterar).
+     - `set_holder_from_field`: chave do campo da fase cujo valor preenchido deve ser copiado para `assets.current_holder` (ou `"__CLEAR__"` para esvaziar o usuário atual).
+     - `set_hierarchy_from_field`: chave do campo da fase cujo ID deve ser copiado para `assets.hierarchy_id`.
+     - `copy_from_phase_field` e `copy_field_to_custom_key`: se preenchidos, copiam o valor do campo da fase para dentro do JSON `assets.custom_data[copy_field_to_custom_key]`.
+     - `movement_type` e `movement_note`: tipo e observação para gravar automaticamente em `asset_movements` com o `ticket_id` do chamado!
+  3. **Trava de Fase (Regra C):** Antes de permitir concluir uma fase na Etapa 4, verifique se todas as `tasks` daquela fase com `"required": true` estão marcadas como concluídas e se todos os `fields` daquela fase com `"required": true` estão preenchidos.
+
+---
+
+### Etapa 4 — Execução de Chamados (Guia Passo a Passo + Vínculo com Ativos)
+- **Status:** CONCLUÍDA
+- **Responsável:** Arquiteto Principal (Gemini)
+- **Arquivos criados/modificados:**
+  - `app/modules/chamados/rules_engine.py`: Motor de regras completo implementando a **Regra C** (`validate_phase_completion` — trava conclusão da fase se houver tarefa obrigatória desmarcada ou campo obrigatório em branco) e as **Regras A e B** (`execute_phase_rules` — atualiza status, usuário atual, hierarquia/localização e campos personalizados dos ativos vinculados com papel `ALL` ou papel específico, gravando automaticamente em `asset_movements` com o `ticket_id`).
+  - `app/modules/chamados/service.py`: Criação de chamados com cópia viva (`state_json`) do layout, vínculo e desvínculo de múltiplos ativos (`ticket_assets`), progresso de fases e tarefas, conclusão de fase com disparo do motor de regras, linha do tempo e anexos (`owner_type='ticket'`).
+  - `app/modules/chamados/routes.py`: Rotas web sob `/chamados` (`GET /chamados`, `GET/POST /chamados/novo`, `GET /chamados/{id}`, vínculo/desvínculo de ativos, processamento de fases e upload/download/exclusão de anexos).
+  - `app/templates/chamados/index.html`, `app/templates/chamados/new.html` e `app/templates/chamados/detail.html`: Interface responsiva do guia passo a passo de atendimento.
+  - `app/templates/dashboard.html` e `app/main.py`: Inclusão do `chamados_router` e atualização do Painel Inicial com atalhos e lista de atendimentos recentes.
+- **Como foi testado:** Teste E2E automatizado criando 2 ativos (Celular + Chip SIM), abrindo chamado com vínculo múltiplo, testando bloqueio da Regra C em fase incompleta, concluindo as 3 fases e verificando que ambos os ativos mudaram automaticamente para `em_uso`, atualizaram o `current_holder` e receberam registro em `asset_movements` com o `ticket_id`.
+- **Notas de Handoff IMPORTANTES para a IA da Etapa 5 (`app/modules/armazenamento/`):**
+  1. **Registro no `app/main.py`:** Crie `app/modules/armazenamento/routes.py` com `router = APIRouter(prefix="/armazenamento", tags=["Armazenamento & Rede"])` e registre `app.include_router(armazenamento_router)` em `app/main.py` (o menu superior do `base.html` já aponta para `/armazenamento` com `active_nav = "armazenamento"`).
+  2. **O que entregar na Etapa 5:**
+     - **Exportar e Importar Layouts em `.json`:** Permitir baixar um arquivo `.json` com os `ticket_templates` e `entity_types` (ou um layout individual) e importar um `.json` enviado pelo usuário (criando ou atualizando os layouts/tipos pelo `slug`).
+     - **Exportar para Excel (`.xlsx` via `openpyxl`) e `.csv`:** Exportar Ativos (expandindo as chaves do JSON `custom_data` em colunas da planilha!), Histórico de Movimentações (`asset_movements`) e Histórico de Chamados (`tickets`).
+     - **Backup Instantâneo Local:** Botão que usa a API nativa `sqlite3.Connection.backup()` para criar uma cópia segura `sistema_backup_YYYYMMDD_HHMMSS.db` dentro de `ensure_data_directories()["backups_dir"]`, listando os backups existentes com botão para download.
+     - **Gerador de Etiquetas QR Code para Impressão:**Usar a biblioteca `qrcode` (já instalada na `.venv`) para gerar uma página limpa de impressão com QR Code, `tag_code` e `display_name` dos ativos selecionados/filtrados.
+     - **Guia Passo a Passo de Rede Local e Acesso Externo:** Detectar o IP local da máquina (`socket`) mostrando o link `http://SEU_IP:8000` (e um QR Code na tela para abrir no celular via Wi-Fi!), além do tutorial didático na tela para: (a) Liberar porta 8000 no Firewall do Windows (com comando `netsh advfirewall` pronto para copiar), (b) IP Fixo no Windows, (c) Iniciar junto com o Windows via NSSM, e (d) Acesso externo via Tailscale.
+
+---
+
+### Etapa 5 — Export/Import JSON, Excel/CSV, Backup, QR Code e Rede
+- **Status:** CONCLUÍDA
+- **Responsável:** GitHub Copilot
+- **Arquivos criados/modificados:**
+  - `app/modules/armazenamento/service.py`: Exportação/importação JSON de tipos e layouts, exportação XLSX e CSV, backup SQLite nativo, listagem/download de backups, detecção do IP local e geração de QR Codes.
+  - `app/modules/armazenamento/routes.py`: Rotas em `/armazenamento` para JSON, XLSX, CSV, backups, QR da rede e etiquetas de ativos.
+  - `app/templates/armazenamento/index.html`: Painel unificado de layouts, planilhas, backups, rede local e tutorial Windows/NSSM/Tailscale.
+  - `app/templates/armazenamento/qr.html`: Folha responsiva de etiquetas QR pronta para impressão.
+  - `app/main.py`: Inclusão do `armazenamento_router`.
+- **Rotas e Serviços entregues:**
+  - `GET /armazenamento`: Painel completo da Etapa 5.
+  - `GET /armazenamento/layouts/exportar`: Exporta tipos e layouts em `.json`.
+  - `POST /armazenamento/layouts/importar`: Importa ou atualiza tipos/layouts pelo `slug`.
+  - `GET /armazenamento/exportar/ativos.xlsx`, `movimentacoes.xlsx`, `chamados.xlsx`: Planilhas Excel.
+  - `GET /armazenamento/exportar/{assets|asset_movements|tickets}.csv`: Exportações CSV.
+  - `POST /armazenamento/backup/criar`: Cria backup seguro pelo `sqlite3.Connection.backup()`.
+  - `GET /armazenamento/backup/{filename}/download`: Baixa um backup existente.
+  - `GET /armazenamento/rede/qr`: QR Code do endereço local de acesso.
+  - `POST /armazenamento/qr/gerar`: Gera folha de etiquetas QR pelos IDs dos ativos.
+- **Como foi testado:** Compilação `compileall app`; validação sintática Pylance dos módulos novos; `GET /armazenamento` com HTTP 200; exportação JSON obtida com sucesso; exportação XLSX obtida com sucesso; exportação CSV obtida com sucesso; QR de rede gerado como PNG; criação de backup SQLite real em `dados/backups`; teste de importação do próprio JSON exportado.
+- **Estado final:** Todas as 5 etapas estão concluídas. A aplicação está pronta para uso local em rede, com importação/exportação, backups, planilhas e etiquetas.
+
+---
+
+### Ajuste visual pós-etapas — Cabeçalho e painel inicial
+- **Status:** CONCLUÍDO
+- **Responsável:** GitHub Copilot
+- **Arquivos alterados:** `app/templates/base.html`, `app/templates/dashboard.html`, `app/static/css/custom.css`, `PROGRESSO_ETAPAS.md`.
+- **Correções:** O cabeçalho passou a compactar melhor a marca, o técnico e o menu em telas menores. A navegação completa é aberta pelo menu móvel até telas muito largas, evitando conteúdo cortado ou sobreposição. O bloco central do painel ganhou cantos arredondados e ações empilhadas corretamente no celular.
+- **Validação:** `compileall app` concluído sem erros; `GET /` e `GET /ativos` responderam com HTTP 200.
+
+### Ajuste de cabeçalho responsivo
+- **Status:** CONCLUÍDO
+- **Responsável:** GitHub Copilot
+- **Arquivos alterados:** `app/templates/base.html`, `app/static/css/custom.css`, `PROGRESSO_ETAPAS.md`.
+- **Correção:** Removida a dependência das classes de quebra usadas anteriormente no cabeçalho. O menu completo só aparece em telas largas; telas menores mostram corretamente a marca, o técnico atual e o botão de menu sem sobreposição.
+- **Validação:** `compileall app` concluído sem erros; `GET /` respondeu com HTTP 200 e a página incluiu os elementos corrigidos do cabeçalho.
+
+### Simplificação do cabeçalho
+- **Status:** CONCLUÍDO
+- **Responsável:** GitHub Copilot
+- **Arquivos alterados:** `app/templates/base.html`, `app/static/css/custom.css`, `PROGRESSO_ETAPAS.md`.
+- **Correção:** O cabeçalho foi reduzido para quatro responsabilidades: marca, Início, Chamados, Ativos e técnico atual. Links administrativos foram removidos da linha principal e permanecem acessíveis no menu. Em telas menores, o slogan é ocultado e o cabeçalho fica somente com marca, técnico e botão de menu.
+- **Validação:** `compileall app` concluído sem erros; `GET /` respondeu com HTTP 200.
+
+### Ajuste do seletor de técnico
+- **Status:** CONCLUÍDO
+- **Arquivos alterados:** `app/static/css/custom.css`, `PROGRESSO_ETAPAS.md`.
+- **Correção:** O seletor de técnico não herda mais o fundo branco e a altura grande dos campos de formulário. Agora fica alinhado ao cabeçalho com fundo transparente e altura compacta.
+- **Validação:** Confirmado no navegador: fundo transparente, altura de 28px para o seletor e controle total de 40px.
+
+
+### Ajuste visual do cadastro de ativos
+
+- Arquivo alterado: `app/templates/ativos/form.html`.
+- Os campos de identificação e os campos personalizados ganharam borda visível e espaçamento interno.
+- Validação: `GET /ativos/novo` retornou HTTP 200 e o HTML incluiu as classes corrigidas. Rotas adicionadas: nenhuma.
+- Para conferir a alteração, abra Ativos > Novo ativo e confira os campos ao trocar o tipo de ativo. A edição usa o mesmo formulário.
+
+### Entrada de ativos em estoque e cadastro em lote
+
+- Arquivos alterados: `app/modules/ativos/service.py`, `app/modules/ativos/routes.py`, `app/templates/ativos/form.html` e `PROGRESSO_ETAPAS.md`.
+- O cadastro usa o status inicial configurado para cada tipo e deixa o responsável em branco. A atribuição é feita por movimentação ou pela regra de entrega de um chamado.
+- O formulário usa os campos do tipo para mostrar IMEI no celular e ICCID no chip. A leitura registra o código como identificador do ativo e no campo correspondente.
+- O modo em lote recebe uma leitura por linha, numera a lista e grava todos os itens numa transação. Tipos com campos individuais obrigatórios, como o chip com número de linha, usam o cadastro individual.
+- Rotas existentes: `GET /ativos/novo?lote=true` abre o modo em lote, e `POST /ativos/novo` recebe a lista. O esquema SQLite segue o contrato das etapas anteriores.
+- Validação: teste HTTP com banco temporário cobriu cadastro por lote, duplicidade, IMEI inválido, estoque, edição, entrega e cadastro de chip. Para validar com o equipamento, abra Ativos > Novo ativo > Cadastrar em lote e leia códigos com um leitor que envie Enter.
+
+### Número da linha vinculado após a entrada em estoque
+
+- Arquivos alterados: `app/modules/ativos/service.py`, `app/modules/ativos/routes.py`, `app/templates/ativos/form.html` e `PROGRESSO_ETAPAS.md`.
+- A entrada de celulares e chips deixa o número da linha em branco. O campo aparece como opcional em Editar ativo, para preenchimento posterior.
+- Chips podem entrar em lote por ICCID, com a operadora em comum. As rotas GET e POST de `/ativos/novo` continuam atendendo o cadastro individual e em lote.
+- Validação com banco temporário: lote de dois chips entrou em estoque sem linha nem responsável e foi possível salvar o número depois pela edição.
+
+### Centro de custo (CR) como localização do ativo
+
+- Arquivos alterados: `app/modules/configuracao/service.py`, `app/modules/ativos/service.py`, `app/templates/configuracao/index.html`, `app/templates/ativos/form.html`, `app/templates/ativos/index.html`, `app/templates/ativos/detail.html` e `PROGRESSO_ETAPAS.md`.
+- O CR usa o cadastro de hierarquias. Informe o código como texto para preservar zeros à esquerda. Os seletores e a ficha mostram código e nome, e a busca de ativos aceita ambos.
+- As rotas existentes e o esquema SQLite atendem o fluxo. Em Configurações > Hierarquias, crie a lista Centros de Custo (CR) ao cadastrar o primeiro centro. Em Ativos, selecione o CR no cadastro ou na movimentação.
+- Validação: banco temporário confirmou cadastro em lote, consulta pelo código e nome, filtro, exibição na ficha e entrega com o CR 0509.
+
+### Usuários dos ativos e seleção por disponibilidade no chamado
+
+- Arquivos alterados: serviços e rotas de ativos e chamados, regras de chamados, serviço de configurações, telas de ativos e chamados e PROGRESSO_ETAPAS.md. Nova tela em `app/templates/ativos/users.html`.
+- Rotas adicionadas: GET e POST de `/ativos/usuarios` para cadastrar e consultar por matrícula. O cadastro usa `app_settings`, com uma chave por matrícula, preservando as nove tabelas. Vínculos atuais e históricos são consultados nas tabelas de ativos e movimentações.
+- Os seletores do chamado aceitam o status configurado para entrada em estoque, sem responsável e sem reserva de outro chamado aberto. A mesma regra é conferida após o envio. O botão de desvincular do chamado libera apenas a reserva. A movimentação Devolução ao estoque encerra o vínculo com o usuário.
+- Cadastre a pessoa em Ativos > Usuários. Na abertura do chamado, o técnico pode escolher a matrícula e usar o CR da pessoa. Nas fases com regras de entrega, esses dados aparecem como sugestões nos campos correspondentes.
+- Validação HTTP em banco temporário: cadastro, matrícula duplicada, ativos em estoque, bloqueio de ativos em uso, reserva, usuário e CR no chamado, entrega, perfil, histórico e devolução. Responsáveis antigos registrados apenas como texto continuam no histórico existente.
+
+### Atalho de usuários no cabeçalho e filtros
+
+- Arquivos alterados: `app/templates/base.html`, templates de listagem de ativos e chamados, rotas e serviços dos dois módulos e PROGRESSO_ETAPAS.md.
+- O cabeçalho tem um único botão Usuários, visível em qualquer tamanho de tela. O atalho duplicado da lista de ativos foi removido.
+- Os filtros aceitam a opção Todos e mantêm os valores da busca na paginação. A página é ajustada antes da consulta se ficar fora do intervalo de resultados. Nenhuma rota foi adicionada.
+- Validação com banco temporário: requisições de filtros vazios e combinados, paginação, buscas com caracteres especiais e um único botão Usuários no cabeçalho.
+
+### Posição do botão Usuários
+
+- Ajuste em `app/templates/base.html` e `PROGRESSO_ETAPAS.md`. O botão Usuários fica junto da navegação, logo após Ativos, e continua visível no cabeçalho compacto.
+- Validação no servidor local: Ativos e Usuários exibem um único botão no cabeçalho, com a página atual indicada. Nenhuma rota adicionada.
+
+
+### Página de usuários
+
+- Removido o link Voltar aos ativos de `app/templates/ativos/users.html`. A navegação usa o cabeçalho. Nenhuma rota adicionada.
+- GET /ativos/usuarios validado no servidor local.
+
+
+### Cadastro de CR ao adicionar usuário
+
+- Arquivos alterados: `app/modules/configuracao/service.py`, `app/modules/ativos/service.py`, `app/modules/ativos/routes.py`, `app/templates/ativos/users.html` e `PROGRESSO_ETAPAS.md`.
+- POST /ativos/usuarios aceita um CR existente ou o código e nome de um novo CR. O novo centro entra na lista Centros de Custo (CR) na mesma transação que grava o usuário. Nenhuma rota adicionada.
+- Validação com banco temporário: criação, reutilização, zero à esquerda, conflito de nome e reversão quando a matrícula já existe.
+
+### Correções da revisão geral
+
+- Ativos, usuários e CRs: validação de identificador na criação e edição, baixa com histórico e anexos, proteção contra exclusão de CR em uso, edição de usuário por matrícula com histórico dos nomes anteriores e bloqueio de movimentação manual enquanto houver reserva. Foram alterados os serviços, as rotas e as telas de ativos e configurações.
+- Chamados e modelos: validação de vínculo nas entregas automáticas, tipos de estoque exigidos pelo modelo, proteção de etapas encerradas, revalidação de reservas ao reabrir, busca por código ou modelo e seleção múltipla na abertura. Em app/database.py, uma atualização única instala os modelos de aparelho e chip separados e reaproveita o kit padrão existente. Os chamados criados antes da atualização mantêm seus dados.
+- Armazenamento: importação validada antes de gravar, código e nome do CR nos exports de ativos, ZIP com banco e anexos, compatibilidade para baixar backups antigos em .db e instruções para testar a restauração em uma pasta separada.
+- Rede e inicialização: iniciar.bat usa localhost por padrão e instala dependências somente quando faltarem. app/main.py exige a senha da equipe para acesso pela rede quando SUPORTE_TI_PASSWORD está definida e bloqueia alterações originadas de outro site. A tela de rede explica como definir a senha no PowerShell. O usuário do navegador é equipe.
+- Rota adicionada: POST /ativos/usuarios/editar. As rotas de baixa, criação de backups e abertura de chamados continuam com os caminhos existentes.
+- Testes: executar .venv/Scripts/python.exe -m unittest discover -s tests -v. A suíte usa banco temporário, incluindo restauração do ZIP e download do anexo pelo aplicativo. No Edge, a seleção de dois ativos criou os dois campos para envio no mesmo chamado.
+- Versionamento: .gitignore preserva dados, anexos, backups e ambiente virtual fora do Git. A configuração de senha fica no ambiente e não deve ser salva nos arquivos do projeto.

@@ -1,0 +1,716 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="space-y-6" x-data="{ editingLayoutMeta: false }">
+
+  <!-- Barra de Topo do Construtor Visual -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+    <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <a href="/modelos" class="font-semibold text-blue-600 hover:underline">&larr; Voltar para Roteiros (Layouts)</a>
+          <span class="text-slate-300">|</span>
+          <span class="px-2.5 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 border border-blue-200">{{ tpl.category }}</span>
+        </div>
+
+        <h1 class="text-xl sm:text-2xl font-bold text-slate-900">{{ tpl.name }}</h1>
+        <p class="text-xs sm:text-sm text-slate-500">{{ tpl.description or 'Sem descrição.' }}</p>
+
+        <!-- Papéis de Ativos Esperados neste Layout -->
+        <div class="pt-1 flex flex-wrap items-center gap-1.5 text-xs">
+          <span class="text-slate-500 font-medium">Ativos esperados no chamado:</span>
+          {% for role in tpl.structure.expected_asset_roles %}
+            <span class="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 font-semibold">
+              {{ role }}
+            </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 self-start lg:self-center">
+        <button @click="editingLayoutMeta = !editingLayoutMeta" type="button"
+                class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700">
+          Configurar Nome / Papéis de Ativo
+        </button>
+
+        <form action="/modelos/{{ tpl.id }}/duplicar" method="post">
+          <button type="submit"
+                  class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold">
+            Duplicar Layout
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Formulário Expansível para Editar Nome, Categoria e Papéis de Ativos do Layout -->
+    <form x-show="editingLayoutMeta" x-transition
+          action="/modelos/{{ tpl.id }}/meta" method="post"
+          class="mt-4 pt-4 border-t border-slate-200 space-y-3">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Layout *</label>
+          <input type="text" name="name" value="{{ tpl.name }}" required
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Categoria</label>
+          <input type="text" name="category" value="{{ tpl.category }}"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-semibold text-slate-700 mb-1">
+            Papéis de Ativos Envolvidos (separados por vírgula) *
+          </label>
+          <input type="text" name="expected_roles_raw" value="{{ tpl.structure.expected_asset_roles | join(', ') }}"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <p class="text-[11px] text-slate-500 mt-0.5">
+            Ex: <code>Aparelho Celular, Chip SIM, Modem 4G/5G, Aparelho Recolhido</code>
+          </p>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Ícone</label>
+          <input type="text" name="icon" value="{{ tpl.icon }}"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1">Descrição</label>
+        <input type="text" name="description" value="{{ tpl.description }}"
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+
+      <fieldset class="space-y-2">
+        <legend class="text-xs font-semibold text-slate-700">Tipos de ativo exigidos</legend>
+        <p class="text-xs text-slate-500">Marque os tipos aceitos. Para concluir a entrega, vincule pelo menos um de cada tipo marcado.</p>
+        <div class="grid gap-2 sm:grid-cols-2">
+          {% for entity_type in entity_types %}
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="required_asset_types" value="{{ entity_type.slug }}"
+                   {% if entity_type.slug in tpl.structure.required_asset_types %}checked{% endif %} />
+            {{ entity_type.name }}
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <div class="flex items-center justify-between pt-1">
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <input type="checkbox" name="is_active" value="1" {% if tpl.is_active %}checked{% endif %} class="rounded text-blue-600 w-4 h-4" />
+          <span>Layout Ativo (Disponível para abrir novos chamados)</span>
+        </label>
+
+        <div class="flex gap-2">
+          <button type="button" @click="editingLayoutMeta = false" class="px-3 py-1.5 rounded-lg text-xs text-slate-600">Cancelar</button>
+          <button type="submit" class="px-4 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">Salvar Dados do Layout</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- CORPO DO CONSTRUTOR: Coluna Esquerda (Fases) + Coluna Direita (Editor da Fase Selecionada) -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- ===================================================================== -->
+    <!-- COLUNA ESQUERDA (4 cols): LISTA DE FASES (Arrastar e Soltar) + NOVA   -->
+    <!-- ===================================================================== -->
+    <div class="lg:col-span-4 space-y-5">
+
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Fases do Atendimento</h2>
+            <p class="text-[11px] text-slate-500">Arraste pelo ícone &#9776; para mudar a ordem das fases</p>
+          </div>
+          <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{{ phases|length }}</span>
+        </div>
+
+        {% if phases %}
+          <div class="space-y-2"
+               data-sortable-url="/modelos/{{ tpl.id }}/fases/reordenar"
+               data-sortable-mode="keys">
+            {% for ph in phases %}
+              {% set is_sel = (selected_phase and selected_phase.id == ph.id) %}
+              <div data-sort-item="{{ ph.id }}"
+                   class="flex items-center justify-between gap-2 p-3 rounded-xl border transition {{ 'bg-blue-50/90 border-blue-500 ring-1 ring-blue-300' if is_sel else 'bg-slate-50 border-slate-200 hover:border-slate-300' }}">
+                <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                  <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-0.5 text-lg leading-none mt-0.5"
+                        title="Arraste para mudar a ordem da fase">&#9776;</span>
+
+                  <a href="/modelos/{{ tpl.id }}?phase_id={{ ph.id }}" class="block min-w-0 flex-1">
+                    <div class="font-bold text-sm text-slate-900 truncate">{{ ph.title }}</div>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
+                      <span>{{ ph.tasks|length }} tarefa(s)</span>
+                      <span>&bull;</span>
+                      <span>{{ ph.fields|length }} campo(s)</span>
+                      {% if ph.rules %}
+                        <span>&bull;</span>
+                        <span class="text-purple-700 font-semibold">{{ ph.rules|length }} regra(s)</span>
+                      {% endif %}
+                    </div>
+                  </a>
+                </div>
+
+                <a href="/modelos/{{ tpl.id }}?phase_id={{ ph.id }}"
+                   class="px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 {{ 'bg-blue-600 text-white' if is_sel else 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100' }}">
+                  Editar
+                </a>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="p-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+            Nenhuma fase ainda. Crie a primeira fase abaixo!
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- Formulário: Adicionar Nova Fase ao Layout -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">+ Adicionar Nova Fase</h3>
+        <form action="/modelos/{{ tpl.id }}/fases/salvar" method="post" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Título da Fase *</label>
+            <input type="text" name="title" required
+                   placeholder="Ex: 4. Teste Final e Encerramento"
+                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Resumo / Objetivo da Fase</label>
+            <input type="text" name="description"
+                   placeholder="O que deve ser alcançado nesta etapa..."
+                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Dica / Como Fazer (Caixa de Ajuda ao Técnico)</label>
+            <textarea name="help_text" rows="2"
+                      placeholder="Escreva dicas úteis, comandos (ex: *#06#), links ou lembretes para esta fase..."
+                      class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"></textarea>
+          </div>
+          <button type="submit"
+                  class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition">
+            + Adicionar Fase ao Layout
+          </button>
+        </form>
+      </div>
+
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- COLUNA DIREITA (8 cols): EDITOR COMPLETO DA FASE SELECIONADA          -->
+    <!-- ===================================================================== -->
+    <div class="lg:col-span-8 space-y-6">
+      {% if selected_phase %}
+
+        <!-- 1. CABEÇALHO DA FASE SELECIONADA + TEXTO DE AJUDA / DICA -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5" x-data="{ editingPhaseMeta: false }">
+          <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div class="space-y-1">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                Editando Fase Selecionada
+              </span>
+              <h2 class="text-xl font-bold text-slate-900">{{ selected_phase.title }}</h2>
+              <p class="text-xs sm:text-sm text-slate-600">{{ selected_phase.description or 'Sem descrição.' }}</p>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button @click="editingPhaseMeta = !editingPhaseMeta" type="button"
+                      class="px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700">
+                Editar Título / Dica da Fase
+              </button>
+              <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/excluir" method="post"
+                    onsubmit="return confirm('Excluir a fase {{ selected_phase.title }} e todas as suas tarefas?');">
+                <button type="submit"
+                        class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-semibold text-rose-700">
+                  Excluir Fase
+                </button>
+              </form>
+            </div>
+          </div>
+
+          {% if selected_phase.help_text %}
+            <div class="mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 flex items-start gap-2.5">
+              <span class="font-bold text-amber-600 shrink-0">Dica da Fase:</span>
+              <span>{{ selected_phase.help_text }}</span>
+            </div>
+          {% endif %}
+
+          <!-- Formulário Expansível para Editar Título, Descrição e Dica da Fase -->
+          <form x-show="editingPhaseMeta" x-transition
+                action="/modelos/{{ tpl.id }}/fases/salvar" method="post"
+                class="mt-4 pt-4 border-t border-slate-200 space-y-3">
+            <input type="hidden" name="phase_id" value="{{ selected_phase.id }}" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Título da Fase *</label>
+                <input type="text" name="title" value="{{ selected_phase.title }}" required
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Objetivo / Resumo</label>
+                <input type="text" name="description" value="{{ selected_phase.description }}"
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Texto de Ajuda / Dica de Como Fazer nesta Fase</label>
+              <textarea name="help_text" rows="2"
+                        class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">{{ selected_phase.help_text }}</textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" @click="editingPhaseMeta = false" class="px-3 py-1.5 rounded-lg text-xs text-slate-600">Cancelar</button>
+              <button type="submit" class="px-4 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">Salvar Fase</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- 2. TAREFAS DO CHECKLIST DESTA FASE (Com SortableJS + Dica + Trava)-->
+        <!-- ================================================================= -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4"
+             x-data="{
+               taskId: '',
+               taskLabel: '',
+               taskRequired: true,
+               taskTip: '',
+               loadTask(t) {
+                 this.taskId = t.id;
+                 this.taskLabel = t.label;
+                 this.taskRequired = !!t.required;
+                 this.taskTip = t.tip || '';
+               },
+               resetTask() {
+                 this.taskId = '';
+                 this.taskLabel = '';
+                 this.taskRequired = true;
+                 this.taskTip = '';
+               }
+             }">
+
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">A) Tarefas do Checklist desta Fase</h3>
+              <p class="text-xs text-slate-500">
+                Passo a passo que o técnico deve marcar. Tarefas marcadas como <strong>Obrigatórias</strong> ativam a <strong>Regra C (Trava de avanço de fase)</strong>.
+              </p>
+            </div>
+            <span class="text-xs font-semibold text-slate-500">{{ selected_phase.tasks|length }} tarefa(s)</span>
+          </div>
+
+          {% if selected_phase.tasks %}
+            <div class="space-y-2"
+                 data-sortable-url="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/tarefas/reordenar"
+                 data-sortable-mode="keys">
+              {% for t in selected_phase.tasks %}
+                <div data-sort-item="{{ t.id }}"
+                     class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-slate-300 transition">
+                  <div class="flex items-start gap-3">
+                    <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-0.5 text-lg leading-none"
+                          title="Arraste para reordenar a tarefa">&#9776;</span>
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold text-sm text-slate-900">{{ t.label }}</span>
+                        {% if t.required %}
+                          <span class="text-[11px] px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-semibold">
+                            Obrigatória (Trava Regra C)
+                          </span>
+                        {% else %}
+                          <span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-600">Opcional</span>
+                        {% endif %}
+                      </div>
+                      {% if t.tip %}
+                        <div class="text-xs text-slate-500 mt-1">
+                          <strong class="text-slate-700">Como fazer:</strong> {{ t.tip }}
+                        </div>
+                      {% endif %}
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2 self-end sm:self-center shrink-0">
+                    <button type="button" @click='loadTask({{ t | tojson }})'
+                            class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+                      Editar
+                    </button>
+                    <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/tarefas/{{ t.id }}/excluir" method="post"
+                          onsubmit="return confirm('Remover esta tarefa do checklist?');">
+                      <button type="submit"
+                              class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                        Excluir
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="p-5 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+              Nenhuma tarefa nesta fase ainda. Adicione abaixo os itens do checklist!
+            </div>
+          {% endif %}
+
+          <!-- Formulário Adicionar / Editar Tarefa -->
+          <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/tarefas/salvar" method="post"
+                class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700"
+                  x-text="taskId ? 'Editando Tarefa do Checklist' : '+ Adicionar Tarefa ao Checklist'"></h4>
+              <button type="button" x-show="taskId" @click="resetTask()" class="text-xs text-blue-600 hover:underline">
+                Cancelar edição
+              </button>
+            </div>
+
+            <input type="hidden" name="task_id" :value="taskId" />
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+              <div class="sm:col-span-9">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Descrição da Tarefa (Passo a realizar) *</label>
+                <input type="text" name="label" x-model="taskLabel" required
+                       placeholder="Ex: Testar navegação 4G/5G com o Wi-Fi desligado..."
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+              <div class="sm:col-span-3 pt-4">
+                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input type="checkbox" name="required" value="1" x-model="taskRequired" class="rounded text-blue-600 w-4 h-4" />
+                  <span>Obrigatória</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-3 items-end">
+              <div class="flex-1 w-full">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Dica rápida / Como fazer esta tarefa (opcional)</label>
+                <input type="text" name="tip" x-model="taskTip"
+                       placeholder="Ex: Caso não navegue, confira o APN da operadora nas configurações de rede móvel."
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+              <button type="submit"
+                      class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shrink-0"
+                      x-text="taskId ? 'Atualizar Tarefa' : '+ Adicionar Tarefa'">
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- 3. CAMPOS DA FASE (Dados coletados durante o atendimento/Regra C) -->
+        <!-- ================================================================= -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4"
+             x-data="{
+               fKey: '',
+               fLabel: '',
+               fType: 'text',
+               fRequired: true,
+               fOptions: '',
+               loadPhaseField(f) {
+                 this.fKey = f.key;
+                 this.fLabel = f.label;
+                 this.fType = f.field_type;
+                 this.fRequired = !!f.required;
+                 this.fOptions = (f.options || []).join(', ');
+               },
+               resetPhaseField() {
+                 this.fKey = '';
+                 this.fLabel = '';
+                 this.fType = 'text';
+                 this.fRequired = true;
+                 this.fOptions = '';
+               }
+             }">
+
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">B) Campos de Preenchimento desta Fase</h3>
+              <p class="text-xs text-slate-500">
+                Campos que você preenche durante o chamado (ex: <em>Nome do Usuário Recebedor</em>, <em>Setor de Destino</em>, <em>Velocidade Medida</em>). Podem ser obrigatórios (Regra C) e usados pelas Regras Automáticas (Regra B)!
+              </p>
+            </div>
+            <span class="text-xs font-semibold text-slate-500">{{ selected_phase.fields|length }} campo(s)</span>
+          </div>
+
+          {% if selected_phase.fields %}
+            <div class="space-y-2"
+                 data-sortable-url="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/campos/reordenar"
+                 data-sortable-mode="keys">
+              {% for f in selected_phase.fields %}
+                <div data-sort-item="{{ f.key }}"
+                     class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="flex items-center gap-3">
+                    <span class="drag-handle text-slate-400 hover:text-slate-700 px-1.5 py-0.5 text-lg leading-none">&#9776;</span>
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-bold text-sm text-slate-900">{{ f.label }}</span>
+                        <span class="text-[11px] px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-medium">
+                          {% if f.field_type == 'hierarchy_select' %}Seletor de Setor / Hierarquia
+                          {% elif f.field_type == 'text' %}Texto Curto
+                          {% elif f.field_type == 'textarea' %}Texto Longo
+                          {% elif f.field_type == 'select' %}Lista de Opções
+                          {% elif f.field_type == 'date' %}Data
+                          {% elif f.field_type == 'number' %}Número
+                          {% elif f.field_type == 'boolean' %}Sim / Não
+                          {% else %}{{ f.field_type }}{% endif %}
+                        </span>
+                        {% if f.required %}
+                          <span class="text-[11px] px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">Obrigatório na Fase</span>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-2">
+                    <button type="button" @click='loadPhaseField({{ f | tojson }})'
+                            class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700">
+                      Editar
+                    </button>
+                    <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/campos/{{ f.key }}/excluir" method="post"
+                          onsubmit="return confirm('Remover o campo {{ f.label }} desta fase?');">
+                      <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                        Excluir
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="p-4 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+              Nenhum campo extra exigido nesta fase.
+            </div>
+          {% endif %}
+
+          <!-- Formulário Adicionar / Editar Campo da Fase -->
+          <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/campos/salvar" method="post"
+                class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700"
+                  x-text="fKey ? 'Editando Campo da Fase' : '+ Adicionar Campo a esta Fase'"></h4>
+              <button type="button" x-show="fKey" @click="resetPhaseField()" class="text-xs text-blue-600 hover:underline">Cancelar</button>
+            </div>
+
+            <input type="hidden" name="existing_key" :value="fKey" />
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+              <div class="sm:col-span-5">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Pergunta / Nome do Campo *</label>
+                <input type="text" name="label" x-model="fLabel" required
+                       placeholder="Ex: Nome do Usuário Recebedor"
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+
+              <div class="sm:col-span-4">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Tipo do Campo</label>
+                <select name="field_type" x-model="fType"
+                        class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="text">Texto (Ex: Nome do Usuário, Nº Linha)</option>
+                  <option value="hierarchy_select">Setor / Localização (Árvore de Hierarquia)</option>
+                  <option value="textarea">Observação / Laudo Técnico</option>
+                  <option value="select">Lista de Opções</option>
+                  <option value="number">Número</option>
+                  <option value="date">Data</option>
+                  <option value="boolean">Sim / Não</option>
+                </select>
+              </div>
+
+              <div class="sm:col-span-3 pt-4">
+                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input type="checkbox" name="required" value="1" x-model="fRequired" class="rounded text-blue-600 w-4 h-4" />
+                  <span>Obrigatório</span>
+                </label>
+              </div>
+            </div>
+
+            <div x-show="fType === 'select'" x-transition>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Opções (separadas por vírgula)</label>
+              <input type="text" name="options_raw" x-model="fOptions"
+                     placeholder="Ex: Aprovado, Aguardando Peça, Sem Reparo"
+                     class="w-full rounded-xl border border-blue-300 px-3 py-2 text-sm bg-white" />
+            </div>
+
+            <div class="flex justify-end">
+              <button type="submit"
+                      class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                      x-text="fKey ? 'Atualizar Campo da Fase' : '+ Adicionar Campo na Fase'">
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- 4. REGRAS AUTOMÁTICAS AO CONCLUIR A FASE (Regras A e B)           -->
+        <!-- ================================================================= -->
+        <div class="bg-white rounded-2xl shadow-sm border-2 border-purple-200 p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-purple-100 pb-3">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded">
+                Automação Chamado &rarr; Ativos (Regras A e B)
+              </span>
+              <h3 class="text-base font-bold text-slate-900 mt-1">C) Regras Automáticas ao Concluir esta Fase</h3>
+              <p class="text-xs text-slate-500">
+                Defina o que o sistema deve atualizar sozinho nos ativos vinculados (ex: Celular + Chip + Modem) quando o técnico concluir esta fase.
+              </p>
+            </div>
+          </div>
+
+          <!-- Lista de Regras Configuradas na Fase -->
+          {% if selected_phase.rules %}
+            <div class="space-y-2.5">
+              {% for r in selected_phase.rules %}
+                <div class="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="space-y-1 text-xs">
+                    <div class="font-bold text-purple-950 text-sm">
+                      ⚡ Ao concluir esta fase &rarr; Atualizar ativo(s):
+                      <span class="px-2 py-0.5 rounded bg-purple-200 text-purple-900">
+                        {{ 'Todos os Ativos Vinculados' if r.target_asset_role == 'ALL' else r.target_asset_role }}
+                      </span>
+                    </div>
+                    <ul class="list-disc list-inside text-slate-700 space-y-0.5">
+                      {% if r.set_status %}
+                        <li>Mudar <strong>Status do Ativo</strong> para: <code>{{ all_statuses.get(r.set_status, r.set_status) }}</code> (Regra A)</li>
+                      {% endif %}
+                      {% if r.set_holder_from_field == '__CLEAR__' %}
+                        <li><strong>Limpar Usuário Atual</strong> do ativo (deixar vazio / em estoque)</li>
+                      {% elif r.set_holder_from_field %}
+                        <li>Copiar o campo da fase <code>{{ r.set_holder_from_field }}</code> para o <strong>Usuário Atual</strong> do ativo (Regra B)</li>
+                      {% endif %}
+                      {% if r.set_hierarchy_from_field %}
+                        <li>Copiar o campo da fase <code>{{ r.set_hierarchy_from_field }}</code> para a <strong>Localização / Setor</strong> do ativo (Regra B)</li>
+                      {% endif %}
+                      {% if r.copy_from_phase_field and r.copy_field_to_custom_key %}
+                        <li>Copiar o campo da fase <code>{{ r.copy_from_phase_field }}</code> para o campo personalizado <code>{{ r.copy_field_to_custom_key }}</code> do ativo</li>
+                      {% endif %}
+                      <li>Gravar no Histórico de Movimentações como: <strong>{{ r.movement_type }}</strong> (<em>"{{ r.movement_note }}"</em>)</li>
+                    </ul>
+                  </div>
+
+                  <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/regras/{{ r.id }}/excluir" method="post"
+                        onsubmit="return confirm('Remover esta regra automática?');">
+                    <button type="submit"
+                            class="px-3 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-xs font-semibold text-rose-700 shrink-0">
+                      Remover Regra
+                    </button>
+                  </form>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="p-4 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+              Nenhuma regra automática nesta fase. Adicione uma abaixo se quiser que esta fase atualize os ativos automaticamente!
+            </div>
+          {% endif %}
+
+          <!-- Configurador Visual de Nova Regra -->
+          <form action="/modelos/{{ tpl.id }}/fases/{{ selected_phase.id }}/regras/salvar" method="post"
+                class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-purple-900">
+              + Adicionar Regra Automática ao Concluir "{{ selected_phase.title }}"
+            </h4>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">1. Qual ativo vinculado deve ser atualizado?</label>
+                <select name="target_asset_role" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="ALL">Todos os ativos vinculados ao chamado (Ex: Aparelho + Chip)</option>
+                  {% for role in tpl.structure.expected_asset_roles %}
+                    <option value="{{ role }}">Apenas o ativo com papel: {{ role }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">2. Mudar Status do Ativo para (Regra A):</label>
+                <select name="set_status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="">-- Não alterar o status --</option>
+                  {% for st_key, st_label in all_statuses.items() %}
+                    <option value="{{ st_key }}">{{ st_label }} ({{ st_key }})</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">3. Atualizar "Usuário Atual" do Ativo (Regra B):</label>
+                <select name="set_holder_from_field" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="">-- Não alterar usuário atual --</option>
+                  {% for f in selected_phase.fields %}
+                    <option value="{{ f.key }}">Copiar do campo desta fase: "{{ f.label }}"</option>
+                  {% endfor %}
+                </select>
+                <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-600 mt-1.5 cursor-pointer">
+                  <input type="checkbox" name="clear_holder" value="1" class="rounded text-purple-600" />
+                  <span>Ou esvaziar o Usuário Atual (ex: quando o ativo volta para o estoque)</span>
+                </label>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">4. Atualizar "Setor / Localização" do Ativo (Regra B):</label>
+                <select name="set_hierarchy_from_field" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="">-- Não alterar localização --</option>
+                  {% for f in selected_phase.fields %}
+                    <option value="{{ f.key }}">Copiar do campo desta fase: "{{ f.label }}"</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-200">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">5. Copiar valor para um Campo Personalizado do Ativo (Opcional):</label>
+                <select name="copy_from_phase_field" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white">
+                  <option value="">-- Não copiar campo extra --</option>
+                  {% for f in selected_phase.fields %}
+                    <option value="{{ f.key }}">Pegar do campo da fase: "{{ f.label }}"</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Gravar em qual Campo Personalizado do Ativo?</label>
+                <select name="copy_field_to_custom_key" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white">
+                  <option value="">-- Selecione o campo do ativo --</option>
+                  {% for cf_key, cf_label in all_custom_fields.items() %}
+                    <option value="{{ cf_key }}">{{ cf_label }} [{{ cf_key }}]</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-slate-200 items-end">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Tipo de Evento no Histórico</label>
+                <select name="movement_type" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="Entrega">Entrega ao Usuário</option>
+                  <option value="Devolucao">Devolução ao Estoque</option>
+                  <option value="Manutencao">Envio p/ Manutenção</option>
+                  <option value="Troca">Troca de Kit / Chip</option>
+                  <option value="Baixa">Baixa / Inativação</option>
+                  <option value="RegraAutomatica">Atualização Automática</option>
+                </select>
+              </div>
+
+              <div class="sm:col-span-2">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Observação automática gravada no Histórico do Ativo</label>
+                <input type="text" name="movement_note"
+                       value="Atualizado automaticamente ao concluir a fase '{{ selected_phase.title }}'"
+                       class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+              </div>
+            </div>
+
+            <div class="flex justify-end pt-2">
+              <button type="submit"
+                      class="px-5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs sm:text-sm font-semibold shadow-sm transition">
+                + Salvar Regra Automática nesta Fase
+              </button>
+            </div>
+          </form>
+        </div>
+
+      {% endif %}
+    </div>
+
+  </div>
+
+</div>
+
+{% endblock %}

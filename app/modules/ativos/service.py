@@ -1,0 +1,605 @@
+import json
+from typing import Any, Dict, List, Optional
+
+from app.database import db_session, now_iso
+from app.modules.configuracao.service import create_hierarchy_node
+
+
+def _get_default_status(statuses: List[Dict[str, Any]]) -> str:
+    for status in statuses:
+        if status.get("is_default"):
+            return str(status["key"])
+    return str(statuses[0]["key"] if statuses else "disponivel")
+
+
+def _parse_custom_data(raw: str) -> Dict[str, Any]:
+    try:
+        value = json.loads(raw or "{}")
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+_AVAILABLE_ASSET = """
+    TRIM(COALESCE(a.current_holder, '')) = ''
+    AND a.status_key = COALESCE((
+        SELECT json_extract(value, '$.key')
+        FROM json_each(et.statuses_schema)
+        ORDER BY COALESCE(json_extract(value, '$.is_default'), 0) DESC, CAST(key AS INTEGER)
+        LIMIT 1
+    ), 'disponivel')
+    AND NOT EXISTS (
+        SELECT 1 FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+        WHERE ta.asset_id = a.id AND t.status IN ('em_andamento', 'pausado')
+    )
+"""
+
+
+def _asset_types_condition(type_slugs):
+    if not type_slugs:
+        return "1 = 1"
+    placeholders = ", ".join("?" for _ in type_slugs)
+    return f"et.slug IN ({placeholders})"
+
+
+def get_available_asset(conn, asset_id: int, *, type_slugs=()):
+    return conn.execute(
+        f"""SELECT a.tag_code, a.display_name FROM assets a
+            JOIN entity_types et ON et.id = a.type_id
+            WHERE a.id = ? AND ({_AVAILABLE_ASSET}) AND {_asset_types_condition(type_slugs)}""",
+        (asset_id, *type_slugs),
+    ).fetchone()
+
+
+def list_users() -> List[Dict[str, Any]]:
+    with db_session() as conn:
+        rows = conn.execute("""
+            SELECT json_extract(s.value_json, '$.name') AS name,
+                   json_extract(s.value_json, '$.registration') AS registration,
+                   json_extract(s.value_json, '$.previous_holders') AS previous_holders,
+                   h.id AS hierarchy_id, h.code AS cr_code, h.name AS cr_name
+            FROM app_settings s
+            LEFT JOIN hierarchy_nodes h ON h.id = json_extract(s.value_json, '$.hierarchy_id')
+            WHERE s.key GLOB 'asset_user:*'
+            ORDER BY name COLLATE NOCASE, registration
+        """).fetchall()
+    users = [dict(row) for row in rows]
+    for user in users:
+        user["holder"] = f"{user['name']} ({user['registration']})"
+        user["previous_holders"] = json.loads(user["previous_holders"] or "[]")
+    return users
+
+
+def _resolve_user_cr(conn, hierarchy_id: Optional[int], cr_code: str, cr_name: str) -> int:
+    cr_code, cr_name = cr_code.strip().upper(), " ".join(cr_name.split())
+    if hierarchy_id is not None:
+        if cr_code or cr_name:
+            raise ValueError("Escolha um CR existente ou informe um novo.")
+        if not conn.execute("SELECT 1 FROM hierarchy_nodes WHERE id = ?", (hierarchy_id,)).fetchone():
+            raise ValueError("Selecione um CR cadastrado.")
+    else:
+        if not cr_code or not cr_name:
+            raise ValueError("Selecione um CR ou informe o código e o nome do novo CR.")
+
+        tree_name = "Centros de Custo (CR)"
+        candidates = conn.execute(
+            "SELECT id, name, tree_name FROM hierarchy_nodes WHERE code = ? COLLATE NOCASE "
+            "ORDER BY (tree_name = ?) DESC, id",
+            (cr_code, tree_name),
+        ).fetchall()
+        existing = next((item for item in candidates if item["name"].casefold() == cr_name.casefold()), None)
+        if existing:
+            hierarchy_id = existing["id"]
+        elif any(item["tree_name"] == tree_name for item in candidates):
+            raise ValueError(f"O CR {cr_code} já tem outro nome cadastrado. Selecione-o na lista.")
+        else:
+            hierarchy_id = create_hierarchy_node(tree_name, cr_name, cr_code, connection=conn)
+
+    return hierarchy_id
+
+
+def create_user(
+    name: str,
+    registration: str,
+    hierarchy_id: Optional[int],
+    *,
+    cr_code: str = "",
+    cr_name: str = "",
+) -> None:
+    name, registration = " ".join(name.split()), registration.strip().upper()
+    if not name or not registration:
+        raise ValueError("Informe o nome completo e a matrícula.")
+    if any(char in registration for char in "()"):
+        raise ValueError("Informe a matrícula sem parênteses.")
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        hierarchy_id = _resolve_user_cr(conn, hierarchy_id, cr_code, cr_name)
+        data = {"name": name, "registration": registration, "hierarchy_id": hierarchy_id}
+        result = conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+            (f"asset_user:{registration}", json.dumps(data, ensure_ascii=False), now_iso()),
+        )
+        if not result.rowcount:
+            raise ValueError("Já existe um usuário com essa matrícula.")
+
+
+def update_user(name: str, registration: str, hierarchy_id: Optional[int], *,
+                cr_code: str = "", cr_name: str = "") -> None:
+    name, registration = " ".join(name.split()), registration.strip().upper()
+    if not name:
+        raise ValueError("Informe o nome completo.")
+    key = f"asset_user:{registration}"
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value_json FROM app_settings WHERE key = ?", (key,)).fetchone()
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        user = json.loads(row["value_json"])
+        old_holder = f"{user['name']} ({registration})"
+        new_holder = f"{name} ({registration})"
+        aliases = set(user.get("previous_holders", []))
+        if old_holder != new_holder:
+            aliases.add(old_holder)
+            aliases.discard(new_holder)
+            conn.execute("UPDATE assets SET current_holder = ?, updated_at = ? WHERE current_holder = ?",
+                         (new_holder, now_iso(), old_holder))
+        user.update(name=name, hierarchy_id=_resolve_user_cr(conn, hierarchy_id, cr_code, cr_name),
+                    previous_holders=sorted(aliases))
+        conn.execute("UPDATE app_settings SET value_json = ?, updated_at = ? WHERE key = ?",
+                     (json.dumps(user, ensure_ascii=False), now_iso(), key))
+
+
+def list_user_links(holder: str, previous_holders=()) -> Dict[str, Any]:
+    holders = (holder, *previous_holders)
+    placeholders = ", ".join("?" for _ in holders)
+    with db_session() as conn:
+        assets = conn.execute("""
+            SELECT a.id, a.tag_code, a.display_name, et.name AS type_name
+            FROM assets a JOIN entity_types et ON et.id = a.type_id
+            WHERE a.current_holder = ?
+            ORDER BY et.name, a.display_name, a.tag_code
+        """, (holder,)).fetchall()
+        movements = conn.execute(f"""
+            SELECT m.created_at, m.movement_type, m.technician, m.from_holder, m.to_holder,
+                   a.id, a.tag_code, a.display_name, t.id AS ticket_id, t.external_ref
+            FROM asset_movements m JOIN assets a ON a.id = m.asset_id
+            LEFT JOIN tickets t ON t.id = m.ticket_id
+            WHERE m.from_holder IN ({placeholders}) OR m.to_holder IN ({placeholders})
+            ORDER BY m.created_at DESC, m.id DESC
+        """, holders * 2).fetchall()
+    return {"assets": assets, "movements": movements}
+
+
+def list_assets(
+    page: int = 1,
+    per_page: int = 25,
+    search: str = "",
+    type_id: Optional[int] = None,
+    status_key: str = "",
+    hierarchy_id: Optional[int] = None,
+    stock_only: bool = False,
+    type_slugs=(),
+) -> Dict[str, Any]:
+    page = max(1, int(page or 1))
+    per_page = max(10, min(200, int(per_page or 25)))
+    where = ["1=1"]
+    params: List[Any] = []
+
+    if search:
+        term = f"%{search.strip()}%"
+        where.append("(a.tag_code LIKE ? OR a.display_name LIKE ? OR a.notes LIKE ? OR a.current_holder LIKE ? OR a.custom_data LIKE ? OR h.code LIKE ? OR h.name LIKE ?)")
+        params.extend([term] * 7)
+    if type_id:
+        where.append("a.type_id = ?")
+        params.append(type_id)
+    if status_key:
+        where.append("a.status_key = ?")
+        params.append(status_key)
+    if hierarchy_id:
+        where.append("a.hierarchy_id = ?")
+        params.append(hierarchy_id)
+
+    if stock_only:
+        where.append(f"({_AVAILABLE_ASSET})")
+    if type_slugs:
+        where.append(_asset_types_condition(type_slugs))
+        params.extend(type_slugs)
+
+    sql_where = " AND ".join(where)
+    with db_session() as conn:
+        total = conn.execute(
+            f"""SELECT COUNT(*) AS c FROM assets a
+                JOIN entity_types et ON et.id = a.type_id
+                LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+                WHERE {sql_where}""",
+            params,
+        ).fetchone()["c"]
+        pages = max(1, (total + per_page - 1) // per_page)
+        page = min(page, pages)
+        rows = conn.execute(
+            f"""
+            SELECT a.*, et.name AS type_name, et.fields_schema, et.statuses_schema,
+                   CASE WHEN h.code <> '' THEN h.code || ' - ' || h.name ELSE h.name END AS hierarchy_name
+            FROM assets a
+            JOIN entity_types et ON et.id = a.type_id
+            LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+            WHERE {sql_where}
+            ORDER BY a.updated_at DESC, a.id DESC
+            LIMIT ? OFFSET ?
+            """,
+            params + [per_page, (page - 1) * per_page],
+        ).fetchall()
+
+    items = []
+    for row in rows:
+        item = dict(row)
+        custom_map = _parse_custom_data(item["custom_data"])
+        item["custom_data"] = custom_map
+        fields_list = json.loads(item["fields_schema"] or "[]")
+        item["table_fields"] = [
+            {
+                "label": f.get("label", f.get("key", "")),
+                "value": ("Sim" if custom_map.get(f["key"]) in (True, "true", "True", 1) else "Não")
+                if f.get("field_type") == "boolean"
+                else custom_map.get(f["key"], ""),
+            }
+            for f in fields_list
+            if f.get("show_in_table") and custom_map.get(f.get("key"), "") not in ("", None)
+        ]
+        statuses_list = json.loads(item["statuses_schema"] or "[]")
+        status_obj = next((s for s in statuses_list if s["key"] == item["status_key"]), None)
+        item["status_label"] = status_obj["label"] if status_obj else item["status_key"]
+        item["status_color"] = status_obj.get("color", "slate") if status_obj else "slate"
+        items.append(item)
+
+    return {"items": items, "total": total, "page": page, "pages": pages, "per_page": per_page}
+
+
+def get_asset(asset_id: int) -> Optional[Dict[str, Any]]:
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT a.*, et.name AS type_name, et.slug AS type_slug,
+                   et.fields_schema, et.statuses_schema,
+                   CASE WHEN h.code <> '' THEN h.code || ' - ' || h.name ELSE h.name END AS hierarchy_name, h.tree_name AS hierarchy_tree
+            FROM assets a
+            JOIN entity_types et ON et.id = a.type_id
+            LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+            WHERE a.id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if not row:
+            return None
+
+        item = dict(row)
+        item["custom_data"] = _parse_custom_data(item["custom_data"])
+        item["fields"] = json.loads(item["fields_schema"] or "[]")
+        item["statuses"] = json.loads(item["statuses_schema"] or "[]")
+        item["movements"] = [dict(r) for r in conn.execute(
+            "SELECT * FROM asset_movements WHERE asset_id = ? ORDER BY created_at DESC, id DESC",
+            (asset_id,),
+        ).fetchall()]
+        item["attachments"] = [dict(r) for r in conn.execute(
+            "SELECT * FROM attachments WHERE owner_type = 'asset' AND owner_id = ? ORDER BY created_at DESC, id DESC",
+            (asset_id,),
+        ).fetchall()]
+        return item
+
+
+def _normalize_field_value(field: Dict[str, Any], form_value: Any) -> Any:
+    if form_value is None:
+        form_value = ""
+    field_type = field.get("field_type", "text")
+    if field_type == "boolean":
+        return str(form_value).lower() in ("1", "true", "on", "yes", "sim")
+    if field_type == "number":
+        text = str(form_value).strip()
+        if text == "":
+            return ""
+        try:
+            return int(text)
+        except ValueError:
+            try:
+                return float(text)
+            except ValueError:
+                return text
+    return str(form_value)
+
+
+def intake_fields(fields: List[Dict[str, Any]]) -> Dict[str, Any]:
+    text_fields = {field["key"]: field for field in fields if field.get("field_type") == "text"}
+    barcode = next((text_fields[key] for key in ("imei_1", "iccid", "imei_serial") if key in text_fields), None)
+    individual_keys = {"imei_2", "numero_serie", "puk"}
+    deferred_keys = {"linha_vinculada", "numero_linha"}
+    return {
+        "barcode": barcode,
+        "model": text_fields.get("marca_modelo"),
+        "individual_keys": individual_keys,
+        "deferred_keys": deferred_keys,
+        "batch_allowed": not any(field.get("required") and field["key"] in individual_keys for field in fields),
+    }
+
+
+def _validate_asset_code(conn, type_id: int, code: str, barcode_key: Optional[str],
+                         barcode: str, *, asset_id: int = 0) -> None:
+    if not code:
+        raise ValueError("Informe o código do ativo.")
+    if barcode_key == "imei_1" and (len(barcode) != 15 or not barcode.isascii() or not barcode.isdecimal()):
+        raise ValueError("O IMEI 1 deve ter 15 dígitos.")
+    barcode_path = f"$.{barcode_key}" if barcode_key and barcode else None
+    if conn.execute(
+        """SELECT 1 FROM assets WHERE id <> ? AND (
+             tag_code = ? OR
+             (? IS NOT NULL AND (tag_code = ? OR
+              (type_id = ? AND CAST(json_extract(CASE WHEN json_valid(custom_data)
+                THEN custom_data ELSE '{}' END, ?) AS TEXT) IN (?, ?))))
+           ) LIMIT 1""",
+        (asset_id, code, barcode_path, barcode, type_id, barcode_path, code, barcode),
+    ).fetchone():
+        raise ValueError(f"O código {code} ou o identificador informado já está cadastrado.")
+
+
+def create_assets(
+    type_id: int,
+    codes: List[str],
+    display_name: str,
+    hierarchy_id: Optional[int],
+    notes: str,
+    custom_values: Dict[str, Any],
+    technician: str,
+    *,
+    batch: bool = False,
+) -> List[int]:
+    display_name = display_name.strip()
+    if not display_name or not codes or any(not code for code in codes):
+        raise ValueError("Informe o nome ou modelo e pelo menos um código.")
+    if len(codes) > 500:
+        raise ValueError("Cadastre at? 500 itens por lote.")
+
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        type_row = conn.execute(
+            "SELECT fields_schema, statuses_schema FROM entity_types WHERE id = ?", (type_id,)
+        ).fetchone()
+        if not type_row:
+            raise ValueError("Tipo de ativo inválido.")
+        if hierarchy_id is not None and not conn.execute(
+            "SELECT 1 FROM hierarchy_nodes WHERE id = ?", (hierarchy_id,)
+        ).fetchone():
+            raise ValueError("Localização inválida.")
+
+        fields = json.loads(type_row["fields_schema"] or "[]")
+        intake = intake_fields(fields)
+        if batch and not intake["batch_allowed"]:
+            raise ValueError("Este tipo tem dados individuais obrigatórios. Cadastre um item por vez.")
+        barcode_key = intake["barcode"]["key"] if intake["barcode"] else None
+        model_key = intake["model"]["key"] if intake["model"] else None
+        status_key = _get_default_status(json.loads(type_row["statuses_schema"] or "[]"))
+        common_data = {}
+        for field in fields:
+            key = field["key"]
+            if key == barcode_key or key == model_key:
+                continue
+            if key in intake["deferred_keys"]:
+                common_data[key] = ""
+                continue
+            raw = "" if batch and key in intake["individual_keys"] else custom_values.get(key, "")
+            if field.get("required") and field.get("field_type") != "boolean" and not str(raw).strip():
+                raise ValueError(f'Preencha o campo “{field["label"]}”.')
+            common_data[key] = _normalize_field_value(field, raw)
+        if model_key:
+            common_data[model_key] = display_name
+
+        asset_ids = []
+        for line, code in enumerate(codes, start=1):
+            try:
+                _validate_asset_code(conn, type_id, code, barcode_key, code)
+            except ValueError as exc:
+                raise ValueError(f"Item {line}: {exc}") from exc
+            custom_data = dict(common_data)
+            if barcode_key:
+                custom_data[barcode_key] = code
+
+            cur = conn.execute(
+                """
+                INSERT INTO assets
+                (type_id, tag_code, display_name, status_key, current_holder, hierarchy_id,
+                 custom_data, notes, created_at, updated_at)
+                VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+                """,
+                (type_id, code, display_name, status_key, hierarchy_id,
+                 json.dumps(custom_data, ensure_ascii=False), notes.strip(), ts, ts),
+            )
+            asset_id = int(cur.lastrowid)
+            conn.execute(
+                """
+                INSERT INTO asset_movements
+                (asset_id, movement_type, from_status, to_status, from_holder, to_holder,
+                 from_hierarchy_id, to_hierarchy_id, technician, notes, details_json, created_at)
+                VALUES (?, 'Criacao', '', ?, '', '', NULL, ?, ?, 'Ativo cadastrado', '{}', ?)
+                """,
+                (asset_id, status_key, hierarchy_id, technician, ts),
+            )
+            asset_ids.append(asset_id)
+        return asset_ids
+
+
+def update_asset(
+    asset_id: int,
+    tag_code: str,
+    display_name: str,
+    hierarchy_id: Optional[int],
+    notes: str,
+    custom_values: Dict[str, Any],
+    technician: str = "Paulo",
+) -> None:
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """
+            SELECT a.*, et.fields_schema
+            FROM assets a JOIN entity_types et ON et.id = a.type_id
+            WHERE a.id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError("Ativo não encontrado.")
+
+        fields = json.loads(row["fields_schema"] or "[]")
+        if not display_name.strip():
+            raise ValueError("Informe o nome ou modelo.")
+        if hierarchy_id is not None and not conn.execute(
+            "SELECT 1 FROM hierarchy_nodes WHERE id = ?", (hierarchy_id,)
+        ).fetchone():
+            raise ValueError("Localização inválida.")
+        intake = intake_fields(fields)
+        custom_data = {}
+        for field in fields:
+            key = field["key"]
+            raw = custom_values.get(key, "")
+            if field.get("required") and key not in intake["deferred_keys"] and field.get("field_type") != "boolean" and not str(raw).strip():
+                raise ValueError(f'Preencha o campo "{field["label"]}".')
+            custom_data[key] = _normalize_field_value(field, raw)
+        barcode_key = intake["barcode"]["key"] if intake["barcode"] else None
+        barcode = str(custom_data.get(barcode_key, "")).strip()
+        _validate_asset_code(conn, row["type_id"], tag_code.strip(), barcode_key, barcode, asset_id=asset_id)
+        if barcode_key:
+            custom_data[barcode_key] = barcode
+        old_hierarchy = row["hierarchy_id"]
+
+        conn.execute(
+            """
+            UPDATE assets SET tag_code = ?, display_name = ?,
+                             hierarchy_id = ?, custom_data = ?, notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                tag_code.strip(), display_name.strip(),
+                hierarchy_id, json.dumps(custom_data, ensure_ascii=False), notes.strip(), ts, asset_id,
+            ),
+        )
+
+        if old_hierarchy != hierarchy_id:
+            conn.execute(
+                """
+                INSERT INTO asset_movements
+                (asset_id, movement_type, from_status, to_status, from_holder, to_holder,
+                 from_hierarchy_id, to_hierarchy_id, technician, notes, details_json, created_at)
+                VALUES (?, 'Edicao', ?, ?, ?, ?, ?, ?, ?, 'Alteração feita pelo cadastro do ativo', '{}', ?)
+                """,
+                (
+                    asset_id, row["status_key"], row["status_key"], row["current_holder"], row["current_holder"],
+                    old_hierarchy, hierarchy_id, technician, ts,
+                ),
+            )
+
+
+def register_movement(
+    asset_id: int,
+    movement_type: str,
+    to_status: str,
+    to_holder: str,
+    to_hierarchy_id: Optional[int],
+    technician: str,
+    notes: str,
+) -> None:
+    ts = now_iso()
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        asset = conn.execute(
+            """SELECT a.*, et.statuses_schema FROM assets a
+               JOIN entity_types et ON et.id = a.type_id WHERE a.id = ?""", (asset_id,)
+        ).fetchone()
+        if not asset:
+            raise ValueError("Ativo não encontrado.")
+
+        if conn.execute("""
+            SELECT 1 FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+            WHERE ta.asset_id = ? AND t.status IN ('em_andamento', 'pausado')
+        """, (asset_id,)).fetchone():
+            raise ValueError("Desvincule o ativo do chamado aberto antes de registrar uma movimentação manual.")
+
+        from_status = str(asset["status_key"] or "")
+        from_holder = str(asset["current_holder"] or "")
+        from_hierarchy_id = asset["hierarchy_id"]
+        statuses = json.loads(asset["statuses_schema"] or "[]")
+        to_holder = to_holder.strip()
+        if movement_type == "Devolucao":
+            to_status = _get_default_status(statuses)
+            to_holder = ""
+        elif movement_type == "Baixa":
+            to_status = to_status or "baixado"
+            if to_status not in {status["key"] for status in statuses} or to_status == _get_default_status(statuses):
+                raise ValueError("Escolha um status de baixa diferente do status de estoque.")
+            to_holder = ""
+        elif statuses and to_status not in {status["key"] for status in statuses}:
+            raise ValueError("Selecione um status válido para este ativo.")
+        if movement_type == "Entrega" and not to_holder:
+            raise ValueError("Selecione o usuário que vai receber o ativo.")
+        if from_holder and to_holder and from_holder != to_holder:
+            raise ValueError("Registre a devolução antes de entregar o ativo a outro usuário.")
+
+        conn.execute(
+            """
+            UPDATE assets SET status_key = ?, current_holder = ?, hierarchy_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (to_status, to_holder.strip(), to_hierarchy_id, ts, asset_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO asset_movements
+            (asset_id, movement_type, from_status, to_status, from_holder, to_holder,
+             from_hierarchy_id, to_hierarchy_id, technician, notes, details_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)
+            """,
+            (
+                asset_id, movement_type, from_status, to_status, from_holder, to_holder.strip(),
+                from_hierarchy_id, to_hierarchy_id, technician, notes.strip(), ts,
+            ),
+        )
+
+
+def add_attachment(
+    asset_id: int,
+    original_filename: str,
+    stored_filename: str,
+    mime_type: str,
+    file_size: int,
+    description: str,
+    uploaded_by: str,
+) -> int:
+    ts = now_iso()
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO attachments
+            (owner_type, owner_id, original_filename, stored_filename, mime_type,
+             file_size, description, uploaded_by, created_at)
+            VALUES ('asset', ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (asset_id, original_filename, stored_filename, mime_type, file_size, description.strip(), uploaded_by, ts),
+        )
+        return int(cur.lastrowid)
+
+
+def get_attachment(attachment_id: int) -> Optional[Dict[str, Any]]:
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM attachments WHERE id = ? AND owner_type = 'asset'",
+            (attachment_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def delete_attachment(asset_id: int, attachment_id: int) -> Optional[Dict[str, Any]]:
+    attachment = get_attachment(attachment_id)
+    if not attachment or int(attachment["owner_id"]) != asset_id:
+        return None
+    with db_session() as conn:
+        conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
+    return attachment

@@ -1,0 +1,368 @@
+import uuid
+from pathlib import Path
+from typing import Literal, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from app.config_loader import ensure_data_directories
+from app.modules.ativos import service
+from app.modules.configuracao import service as config_service
+
+router = APIRouter(prefix="/ativos", tags=["Ativos"])
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+def _base_context(request: Request, **extra):
+    settings = config_service.get_all_settings()
+    current_tech = request.cookies.get("current_technician")
+    if not current_tech or current_tech not in settings["team_members"]:
+        current_tech = settings["team_members"][0] if settings["team_members"] else "Paulo"
+    context = {
+        "request": request,
+        "settings": settings,
+        "current_technician": current_tech,
+        "active_nav": "ativos",
+        "msg": request.query_params.get("msg", ""),
+        "err": request.query_params.get("err", ""),
+    }
+    context.update(extra)
+    return context
+
+
+def _redirect(url: str, msg: str = "", err: str = "") -> RedirectResponse:
+    if msg:
+        separator = "&" if "?" in url else "?"
+        url += f"{separator}msg={quote(msg)}"
+    elif err:
+        separator = "&" if "?" in url else "?"
+        url += f"{separator}err={quote(err)}"
+    return RedirectResponse(url=url, status_code=303)
+
+
+@router.get("", response_class=HTMLResponse)
+def ativos_index(
+    request: Request,
+    page: int = 1,
+    q: str = "",
+    type_id: int | Literal[""] | None = None,
+    status: str = "",
+    hierarchy_id: int | Literal[""] | None = None,
+):
+    type_id = None if type_id == '' else type_id
+    hierarchy_id = None if hierarchy_id == '' else hierarchy_id
+    settings = config_service.get_all_settings()
+    result = service.list_assets(
+        page=page,
+        per_page=int(settings.get("items_per_page", 25)),
+        search=q,
+        type_id=type_id,
+        status_key=status,
+        hierarchy_id=hierarchy_id,
+    )
+    entity_types = config_service.list_entity_types()
+    hierarchy_trees = config_service.list_hierarchy_trees()
+    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
+
+    return templates.TemplateResponse(
+        request,
+        "ativos/index.html",
+        _base_context(
+            request,
+            result=result,
+            entity_types=entity_types,
+            hierarchy_nodes=hierarchy_nodes,
+            q=q,
+            selected_type=type_id,
+            selected_status=status,
+            selected_hierarchy=hierarchy_id,
+        ),
+    )
+
+
+def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=None, error: str = ""):
+    entity_types = config_service.list_entity_types()
+    selected = next((item for item in entity_types if item["id"] == type_id), None)
+    if selected is None and entity_types:
+        selected = entity_types[0]
+    intake = service.intake_fields(selected["fields"] if selected else [])
+    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    return templates.TemplateResponse(
+        request,
+        "ativos/form.html",
+        _base_context(
+            request,
+            asset=None,
+            entity_types=entity_types,
+            selected_type=selected,
+            hierarchy_nodes=hierarchy_nodes,
+            is_edit=False,
+            intake=intake,
+            batch=batch and intake["batch_allowed"],
+            form_values=form or {},
+            err=error or request.query_params.get("err", ""),
+        ),
+        status_code=422 if error else 200,
+    )
+
+
+@router.get("/novo", response_class=HTMLResponse)
+def novo_asset(request: Request, type_id: Optional[int] = None, lote: bool = False):
+    return _render_intake(request, type_id, lote)
+
+
+@router.post("/novo")
+async def criar_asset(request: Request):
+    form = await request.form()
+    batch = form.get("fixed_batch") == "1"
+    type_id = None
+    try:
+        type_id = int(form.get("type_id", ""))
+        custom_values = {key: value for key, value in form.items() if not key.startswith("fixed_")}
+        hierarchy_raw = str(form.get("fixed_hierarchy_id", "")).strip()
+        if batch:
+            codes = [line.strip() for line in str(form.get("fixed_codes", "")).splitlines() if line.strip()]
+        else:
+            codes = [str(form.get("fixed_tag_code", "")).strip()]
+        asset_ids = service.create_assets(
+            type_id=type_id,
+            codes=codes,
+            display_name=str(form.get("fixed_display_name", "")),
+            hierarchy_id=int(hierarchy_raw) if hierarchy_raw else None,
+            notes=str(form.get("fixed_notes", "")),
+            custom_values=custom_values,
+            technician=_base_context(request)["current_technician"],
+            batch=batch,
+        )
+        if batch:
+            return _redirect(f"/ativos?type_id={type_id}", msg=f"Itens cadastrados em estoque: {len(asset_ids)}.")
+        return _redirect(f"/ativos/{asset_ids[0]}", msg="Ativo cadastrado em estoque.")
+    except ValueError as exc:
+        return _render_intake(request, type_id, batch, form, str(exc))
+
+
+@router.get("/usuarios", response_class=HTMLResponse)
+def usuarios_ativos(request: Request, matricula: str = ""):
+    users = service.list_users()
+    user = next((item for item in users if item["registration"] == matricula), None)
+    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    return templates.TemplateResponse(
+        request,
+        "ativos/users.html",
+        _base_context(
+            request, users=users, user=user, hierarchy_nodes=hierarchy_nodes,
+            links=service.list_user_links(user["holder"], user["previous_holders"]) if user else None,
+        ),
+    )
+
+
+@router.post("/usuarios")
+def cadastrar_usuario_ativo(
+    name: str = Form(...),
+    registration: str = Form(...),
+    hierarchy_id: Optional[int] = Form(None),
+    cr_code: str = Form(""),
+    cr_name: str = Form(""),
+):
+    try:
+        service.create_user(name, registration, hierarchy_id, cr_code=cr_code, cr_name=cr_name)
+    except ValueError as exc:
+        return _redirect("/ativos/usuarios", err=str(exc))
+    return _redirect(
+        f"/ativos/usuarios?matricula={quote(registration.strip().upper(), safe='')}",
+        msg="Usuário cadastrado.",
+    )
+
+
+@router.post("/usuarios/editar")
+def editar_usuario_ativo(
+    name: str = Form(...),
+    registration: str = Form(...),
+    hierarchy_id: Optional[int] = Form(None),
+    cr_code: str = Form(""),
+    cr_name: str = Form(""),
+):
+    profile = f"/ativos/usuarios?matricula={quote(registration.strip().upper(), safe='')}"
+    try:
+        service.update_user(name, registration, hierarchy_id, cr_code=cr_code, cr_name=cr_name)
+    except ValueError as exc:
+        return _redirect(profile, err=str(exc))
+    return _redirect(profile, msg="Usuário atualizado.")
+
+
+@router.get("/{asset_id}", response_class=HTMLResponse)
+def detalhe_asset(request: Request, asset_id: int):
+    asset = service.get_asset(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Ativo não encontrado")
+    hierarchy_trees = config_service.list_hierarchy_trees()
+    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
+
+    return templates.TemplateResponse(
+        request,
+        "ativos/detail.html",
+        _base_context(
+            request,
+            asset=asset,
+            hierarchy_nodes=hierarchy_nodes,
+            users=service.list_users(),
+        ),
+    )
+
+
+@router.get("/{asset_id}/editar", response_class=HTMLResponse)
+def editar_asset(request: Request, asset_id: int):
+    asset = service.get_asset(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Ativo não encontrado")
+    entity_types = config_service.list_entity_types()
+    selected = config_service.get_entity_type(asset["type_id"])
+    hierarchy_trees = config_service.list_hierarchy_trees()
+    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
+
+    return templates.TemplateResponse(
+        request,
+        "ativos/form.html",
+        _base_context(
+            request,
+            asset=asset,
+            entity_types=entity_types,
+            selected_type=selected,
+            hierarchy_nodes=hierarchy_nodes,
+            is_edit=True,
+            intake=service.intake_fields(asset["fields"]),
+        ),
+    )
+
+
+@router.post("/{asset_id}/editar")
+async def atualizar_asset(request: Request, asset_id: int):
+    form = await request.form()
+    try:
+        custom_values = {key: value for key, value in form.multi_items() if not key.startswith("fixed_")}
+        hierarchy_raw = str(form.get("fixed_hierarchy_id", "")).strip()
+        technician = request.cookies.get("current_technician") or "Paulo"
+        service.update_asset(
+            asset_id=asset_id,
+            tag_code=str(form.get("fixed_tag_code", "")),
+            display_name=str(form.get("fixed_display_name", "")),
+            hierarchy_id=int(hierarchy_raw) if hierarchy_raw else None,
+            notes=str(form.get("fixed_notes", "")),
+            custom_values=custom_values,
+            technician=technician,
+        )
+        return _redirect(f"/ativos/{asset_id}", msg="Ativo atualizado com sucesso.")
+    except (KeyError, ValueError) as exc:
+        return _redirect(f"/ativos/{asset_id}/editar", err=str(exc))
+
+
+@router.post("/{asset_id}/excluir")
+def baixar_asset(request: Request, asset_id: int):
+    asset = service.get_asset(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Ativo não encontrado.")
+    try:
+        if asset["status_key"] != "baixado":
+            service.register_movement(
+                asset_id, "Baixa", "", "", asset["hierarchy_id"],
+                _base_context(request)["current_technician"], "Baixa feita pela ficha do ativo.",
+            )
+    except ValueError as exc:
+        return _redirect(f"/ativos/{asset_id}", err=str(exc))
+    return _redirect(f"/ativos/{asset_id}", msg="Baixa registrada. O histórico foi mantido.")
+
+
+@router.post("/{asset_id}/movimentar")
+def movimentar_asset(
+    asset_id: int,
+    movement_type: str = Form(...),
+    to_status: str = Form(...),
+    to_holder: str = Form(""),
+    to_hierarchy_id: str = Form(""),
+    notes: str = Form(""),
+    request: Request = None,
+):
+    settings = config_service.get_all_settings()
+    technician = request.cookies.get("current_technician") if request else None
+    if not technician or technician not in settings["team_members"]:
+        technician = settings["team_members"][0] if settings["team_members"] else "Paulo"
+
+    try:
+        service.register_movement(
+            asset_id=asset_id,
+            movement_type=movement_type,
+            to_status=to_status,
+            to_holder=to_holder,
+            to_hierarchy_id=int(to_hierarchy_id) if to_hierarchy_id else None,
+            technician=technician,
+            notes=notes,
+        )
+        return _redirect(f"/ativos/{asset_id}", msg=f"Movimentação '{movement_type}' registrada.")
+    except ValueError as exc:
+        return _redirect(f"/ativos/{asset_id}", err=str(exc))
+
+
+@router.post("/{asset_id}/anexos")
+async def enviar_anexo(
+    asset_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    description: str = Form(""),
+):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Nenhum arquivo enviado")
+
+    allowed_types = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+    if file.content_type not in allowed_types:
+        return _redirect(f"/ativos/{asset_id}", err="Envie apenas JPG, PNG, WEBP ou PDF.")
+
+    content = await file.read()
+    if len(content) > 15 * 1024 * 1024:
+        return _redirect(f"/ativos/{asset_id}", err="O arquivo excede 15 MB.")
+
+    anexos_dir = ensure_data_directories()["anexos_dir"]
+    safe_name = Path(file.filename).name
+    stored_name = f"asset_{asset_id}_{uuid.uuid4().hex}_{safe_name}"
+    stored_path = anexos_dir / stored_name
+    stored_path.write_bytes(content)
+
+    settings = config_service.get_all_settings()
+    technician = request.cookies.get("current_technician")
+    if not technician or technician not in settings["team_members"]:
+        technician = settings["team_members"][0] if settings["team_members"] else "Paulo"
+
+    service.add_attachment(
+        asset_id=asset_id,
+        original_filename=safe_name,
+        stored_filename=stored_name,
+        mime_type=file.content_type or "application/octet-stream",
+        file_size=len(content),
+        description=description,
+        uploaded_by=technician,
+    )
+    return _redirect(f"/ativos/{asset_id}", msg="Anexo enviado com sucesso.")
+
+
+@router.get("/{asset_id}/anexos/{attachment_id}/ver")
+def ver_anexo(asset_id: int, attachment_id: int):
+    attachment = service.get_attachment(attachment_id)
+    if not attachment or int(attachment["owner_id"]) != asset_id:
+        raise HTTPException(status_code=404, detail="Anexo não encontrado")
+    path = ensure_data_directories()["anexos_dir"] / str(attachment["stored_filename"])
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Arquivo físico não encontrado")
+    return FileResponse(path, filename=attachment["original_filename"], media_type=attachment["mime_type"])
+
+
+@router.post("/{asset_id}/anexos/{attachment_id}/excluir")
+def excluir_anexo(asset_id: int, attachment_id: int):
+    attachment = service.delete_attachment(asset_id, attachment_id)
+    if not attachment:
+        return _redirect(f"/ativos/{asset_id}", err="Anexo não encontrado.")
+    path = ensure_data_directories()["anexos_dir"] / str(attachment["stored_filename"])
+    if path.exists():
+        path.unlink()
+    return _redirect(f"/ativos/{asset_id}", msg="Anexo excluído com sucesso.")

@@ -1,0 +1,310 @@
+:root {
+  --ink: #172033;
+  --muted: #64748b;
+  --line: #dfe5ee;
+  --canvas: #f4f7fb;
+  --panel: #ffffff;
+  --nav: #1d2939;
+  --blue: #1d64d8;
+  --blue-dark: #174fa9;
+  --green: #16866d;
+  --amber: #c47b20;
+  --danger: #c84d58;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 14px 34px rgba(15, 23, 42, 0.10);
+}
+
+[x-cloak] { display: none !important; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  background:
+    linear-gradient(rgba(29, 100, 216, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(29, 100, 216, 0.025) 1px, transparent 1px),
+    var(--canvas) !important;
+  background-size: 24px 24px !important;
+  color: var(--ink) !important;
+  font-family: "Bahnschrift", "Segoe UI", sans-serif;
+  letter-spacing: 0;
+}
+
+h1, h2, h3, h4, button, a, input, select, textarea {
+  letter-spacing: 0;
+}
+
+header.bg-slate-900 {
+  background: rgba(29, 41, 57, 0.97) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px);
+}
+
+.app-header-inner {
+  width: 100%;
+  max-width: none;
+}
+
+.app-header-row {
+  min-width: 0;
+  justify-content: flex-start !important;
+}
+
+.app-brand {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.app-brand a {
+  min-width: 0;
+}
+
+.app-desktop-nav {
+  flex: 0 0 auto;
+  margin-left: 0.75rem;
+}
+
+.app-header-actions {
+  flex: 0 0 auto;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.app-desktop-nav {
+  display: none;
+}
+
+.app-menu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+}
+
+.app-technician {
+  max-width: 180px;
+}
+
+.app-technician select {
+  max-width: 118px;
+  text-overflow: ellipsis;
+}
+
+.app-mobile-menu a {
+  border-radius: 8px;
+}
+
+.dashboard-hero {
+  width: 100%;
+}
+
+.dashboard-actions a {
+  min-height: 42px;
+  justify-content: center;
+  text-align: center;
+}
+
+main {
+  padding-top: 1.25rem !important;
+  padding-bottom: 2.25rem !important;
+}
+
+main section,
+main > div > section,
+main .bg-white {
+  box-shadow: var(--shadow-sm);
+}
+
+main .rounded-2xl,
+main .rounded-xl {
+  border-radius: 8px !important;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select,
+textarea {
+  min-height: 40px;
+  border-color: #cbd5e1 !important;
+  background: #fff !important;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--blue) !important;
+  outline: none !important;
+  box-shadow: 0 0 0 3px rgba(29, 100, 216, 0.13) !important;
+}
+
+.app-technician {
+  height: 40px;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  gap: 0.25rem;
+}
+
+.app-technician select {
+  min-height: 0 !important;
+  height: 28px;
+  padding: 0 1.1rem 0 0.1rem;
+  border: 0 !important;
+  border-radius: 0.375rem;
+  background-color: transparent !important;
+  color: #fbbf24 !important;
+  box-shadow: none !important;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.app-technician select:focus {
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.25) !important;
+}
+
+.app-technician option {
+  background-color: #1d2939;
+  color: #fff;
+}
+
+button,
+[type="submit"] {
+  transition: transform 120ms ease, background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+button:active,
+[type="submit"]:active {
+  transform: translateY(1px);
+}
+
+.bg-blue-600 { background-color: var(--blue) !important; }
+.bg-blue-700 { background-color: var(--blue-dark) !important; }
+.text-blue-700 { color: #174fa9 !important; }
+.bg-emerald-600 { background-color: var(--green) !important; }
+.bg-emerald-700 { background-color: #116a57 !important; }
+.bg-slate-900 { background-color: var(--nav) !important; }
+
+footer {
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(10px);
+}
+
+.sortable-ghost {
+  opacity: 0.55;
+  background: #edf4ff !important;
+  border: 2px dashed var(--blue) !important;
+}
+
+.sortable-drag { box-shadow: var(--shadow-md); }
+
+.drag-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.drag-handle:active { cursor: grabbing; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #edf1f6; }
+::-webkit-scrollbar-thumb { background: #b8c2d0; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: #8d99aa; }
+
+@media (max-width: 767px) {
+  main { padding-left: 0.75rem !important; padding-right: 0.75rem !important; }
+  table { min-width: 680px; }
+}
+
+@media (max-width: 639px) {
+  .app-header-row {
+    height: 60px;
+  }
+
+  .app-brand a > div:last-child > span:last-child {
+    display: none;
+  }
+
+  .app-brand a {
+    gap: 0.5rem;
+  }
+
+  .app-brand [class~="w-9"] {
+    width: 34px;
+    height: 34px;
+  }
+
+  .app-brand span {
+    max-width: 175px;
+  }
+
+  .app-technician {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+    max-width: 112px;
+  }
+
+  .app-technician select {
+    max-width: 96px;
+  }
+
+  .dashboard-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 100%;
+  }
+
+  .dashboard-actions a {
+    width: 100%;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1279px) {
+  .app-desktop-nav {
+    display: none !important;
+  }
+
+  .app-menu-button {
+    display: inline-flex;
+  }
+}
+
+@media (min-width: 1280px) {
+  .app-desktop-nav {
+    display: flex !important;
+  }
+
+  .app-menu-button {
+    display: none !important;
+  }
+}
+
+@media (max-width: 479px) {
+  .app-header-inner {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+
+  .app-brand > a > div:last-child > span:first-child {
+    max-width: 142px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .app-technician {
+    max-width: 104px;
+  }
+
+  .app-technician select {
+    max-width: 88px;
+  }
+
+  .app-header-actions {
+    gap: 0.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

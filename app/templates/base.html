@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1d2939" />
+  <title>{{ settings.system_title if settings else 'Suporte TI — Telefonia & Internet' }}</title>
+
+  <!-- Tailwind CSS (Local com fallback CDN) -->
+  <script src="/static/vendor/tailwindcss.js" onerror="this.onerror=null;this.src='https://cdn.tailwindcss.com'"></script>
+  <!-- HTMX (Local com fallback CDN) -->
+  <script src="/static/vendor/htmx.min.js" onerror="this.onerror=null;this.src='https://unpkg.com/htmx.org@1.9.12'"></script>
+  <!-- SortableJS (Local com fallback CDN) -->
+  <script src="/static/vendor/Sortable.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js'"></script>
+  <!-- Alpine.js (Local com fallback CDN) -->
+  <script defer src="/static/vendor/alpine.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/alpinejs@3.14.0/dist/cdn.min.js'"></script>
+
+  <link rel="stylesheet" href="/static/css/custom.css" />
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col antialiased" x-data="{ mobileMenuOpen: false }">
+  <a href="#conteudo-principal" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-white focus:text-slate-900">Ir para o conteúdo</a>
+
+  <!-- Barra Superior Responsiva -->
+  <header class="app-header bg-slate-900 text-white sticky top-0 z-40">
+    <div class="app-header-inner max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+      <div class="app-header-row flex items-center justify-between h-16 gap-2 sm:gap-3">
+
+        <!-- Logo e Título -->
+        <div class="app-brand flex items-center gap-3 min-w-0">
+          <a href="/" class="flex items-center gap-2.5 group">
+            <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center shadow-inner group-hover:bg-blue-500 transition">
+              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div class="truncate">
+              <span class="font-bold text-base sm:text-lg tracking-tight block leading-tight truncate">
+                {{ settings.system_title if settings else 'Suporte TI — Telefonia & Internet' }}
+              </span>
+              <span class="text-[11px] text-slate-400 hidden sm:block">Guia de Chamados & Controle Modular de Ativos</span>
+            </div>
+          </a>
+        </div>
+
+        <!-- Menu Desktop Unificado e Intuitivo -->
+        <nav class="app-desktop-nav items-center gap-1">
+          <a href="/"
+             class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'dashboard' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+            Início
+          </a>
+          <a href="/chamados"
+             class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'chamados' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+            Chamados
+          </a>
+          <a href="/ativos"
+             class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+            Ativos
+          </a>
+        </nav>
+
+        <a href="/ativos/usuarios" {% if request.url.path == '/ativos/usuarios' %}aria-current="page"{% endif %}
+           class="shrink-0 rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-3 sm:text-sm xl:-ml-2 {{ 'bg-blue-600 text-white' if request.url.path == '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-800 hover:text-white' }}">
+          Usuários
+        </a>
+
+        <!-- Botão Rápido + Seletor de Técnico da Equipe + Botão Menu Mobile -->
+        <div class="app-header-actions flex items-center gap-2">
+          <a href="/chamados/novo"
+             class="app-new-ticket hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition">
+            <span>+ Abrir Chamado</span>
+          </a>
+
+          <form action="/configuracao/tecnico-atual" method="post" class="app-technician flex items-center bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1">
+            <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+            <span class="text-[11px] text-slate-400 mr-1.5 hidden sm:inline">Técnico:</span>
+            <select name="technician" onchange="this.form.submit()"
+                    class="bg-transparent text-xs sm:text-sm font-semibold text-amber-400 focus:outline-none cursor-pointer">
+              {% for member in (settings.team_members if settings else ['Paulo']) %}
+                <option value="{{ member }}" class="bg-slate-900 text-white" {% if member == current_technician %}selected{% endif %}>
+                  {{ member }}
+                </option>
+              {% endfor %}
+            </select>
+          </form>
+
+          <!-- Botão Mobile -->
+          <button @click="mobileMenuOpen = !mobileMenuOpen"
+                  class="app-menu-button p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 focus:outline-none"
+                  aria-label="Abrir menu">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path x-show="!mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              <path x-show="mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Menu Mobile -->
+    <div x-show="mobileMenuOpen" x-transition class="app-mobile-menu 2xl:hidden bg-slate-800 border-t border-slate-700 px-4 pt-2 pb-4 space-y-1 max-h-[70vh] overflow-y-auto">
+      <a href="/" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'dashboard' else 'text-slate-200 hover:bg-slate-700' }}">Painel Inicial</a>
+      <a href="/chamados" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'chamados' else 'text-slate-200 hover:bg-slate-700' }}">Chamados (Guia Passo a Passo)</a>
+      <a href="/ativos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-700' }}">Controle de Ativos</a>
+      <a href="/modelos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'modelos' else 'text-slate-200 hover:bg-slate-700' }}">Construtor de Layouts de Chamado</a>
+      <a href="/configuracao" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'configuracao' else 'text-slate-200 hover:bg-slate-700' }}">Tipos, Campos & Hierarquias</a>
+      <a href="/armazenamento" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'armazenamento' else 'text-slate-200 hover:bg-slate-700' }}">Backup, Exportação & Rede</a>
+    </div>
+  </header>
+
+  <!-- Alertas / Mensagens de Feedback -->
+  <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+    {% if msg %}
+      <div class="bg-emerald-50 border border-emerald-300 text-emerald-900 px-4 py-3 rounded-xl shadow-sm flex items-center justify-between gap-3 text-sm">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <span class="font-medium">{{ msg }}</span>
+        </div>
+        <a href="{{ request.url.path }}" class="text-emerald-700 hover:text-emerald-950 font-bold text-lg leading-none">&times;</a>
+      </div>
+    {% endif %}
+    {% if err %}
+      <div class="bg-rose-50 border border-rose-300 text-rose-900 px-4 py-3 rounded-xl shadow-sm flex items-center justify-between gap-3 text-sm">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+          <span class="font-medium">{{ err }}</span>
+        </div>
+        <a href="{{ request.url.path }}" class="text-rose-700 hover:text-rose-950 font-bold text-lg leading-none">&times;</a>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Conteúdo Principal -->
+  <main id="conteudo-principal" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Container Flutuante de Toasts (Avisos rápidos de Arrastar e Soltar) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
+
+  <!-- Rodapé -->
+  <footer class="bg-white border-t border-slate-200 py-3 px-4 text-center text-xs text-slate-500">
+    Sistema Local SQLite (Modo WAL) &bull; Técnico ativo: <strong class="text-slate-700">{{ current_technician }}</strong> &bull;
+    <a href="/configuracao?tab=geral" class="text-blue-600 hover:underline">Configurar Equipe / Pasta de Dados</a>
+  </footer>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

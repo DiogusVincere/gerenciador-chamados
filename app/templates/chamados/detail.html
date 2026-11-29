@@ -1,0 +1,612 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="space-y-6" x-data="{ linkAssetModal: {{ 'true' if asset_q else 'false' }}, editTicketMeta: false }">
+
+  <!-- ======================================================================= -->
+  <!-- 1. CABEÇALHO DO ATENDIMENTO + BARRA DE PROGRESSO                        -->
+  <!-- ======================================================================= -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+    <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+
+      <div class="space-y-1.5 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="/chamados" class="text-xs font-semibold text-blue-600 hover:underline">&larr; Chamados</a>
+          <span class="text-slate-300">|</span>
+          <span class="px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-slate-900 text-amber-300">
+            #{{ ticket.external_ref }}
+          </span>
+
+          {% if ticket.status == 'em_andamento' %}
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">Em Andamento</span>
+          {% elif ticket.status == 'pausado' %}
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Pausado</span>
+          {% elif ticket.status == 'concluido' %}
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">Concluído</span>
+          {% else %}
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800">Cancelado</span>
+          {% endif %}
+
+          <span class="text-xs px-2.5 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+            Layout: {{ ticket.template_name_snapshot }}
+          </span>
+        </div>
+
+        <h1 class="text-xl sm:text-2xl font-bold text-slate-900">{{ ticket.title }}</h1>
+
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+          <span>Solicitante: <strong class="text-slate-800">{{ ticket.requester_name or 'Não informado' }}</strong></span>
+          <span>Setor/Local: <strong class="text-slate-800">{{ ticket.hierarchy_name or 'Não informado' }}</strong></span>
+          <span>Técnico: <strong class="text-slate-800">{{ ticket.technician }}</strong></span>
+          <span>Aberto em: {{ ticket.created_at }}</span>
+        </div>
+      </div>
+
+      <!-- Ações Rápidas do Chamado -->
+      <div class="flex flex-wrap items-center gap-2 self-start">
+        <button @click="linkAssetModal = !linkAssetModal" type="button"
+                class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition">
+          + Vincular Ativo (Celular / Chip / Modem)
+        </button>
+        <button @click="editTicketMeta = !editTicketMeta" type="button"
+                class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700">
+          Pausar / Status Geral
+        </button>
+      </div>
+    </div>
+
+    <!-- Barra de Progresso Geral + Trilha Visual Horizontal (Stepper Intuitivo) -->
+    <div class="pt-3 border-t border-slate-100 space-y-3">
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-semibold text-slate-700">
+          Onde você está no atendimento ({{ ticket.progress.completed_phases }} de {{ ticket.progress.total_phases }} fases concluídas)
+        </span>
+        <span class="font-bold text-blue-700" id="progress-counter-text">
+          {{ ticket.progress.done_tasks }}/{{ ticket.progress.total_tasks }} tarefas marcadas ({{ ticket.progress.percent }}%)
+        </span>
+      </div>
+
+      <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+        <div id="progress-bar-fill"
+             class="h-full transition-all duration-300 {{ 'bg-emerald-500' if ticket.status == 'concluido' else 'bg-blue-600' }}"
+             style="width: {{ ticket.progress.percent }}%"></div>
+      </div>
+
+      <!-- Stepper Horizontal das Fases (Clique para ver qualquer fase) -->
+      <div class="grid grid-cols-1 sm:grid-cols-{{ phases|length if phases|length <= 4 else 4 }} gap-2 pt-1">
+        {% for ph in phases %}
+          {% set idx = loop.index0 %}
+          {% set is_viewing = (idx == view_phase_idx) %}
+          <a href="/chamados/{{ ticket.id }}?phase={{ idx }}"
+             class="flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition
+               {% if ph.status == 'concluida' %}
+                 {{ 'bg-emerald-100 border-emerald-500 ring-2 ring-emerald-300' if is_viewing else 'bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/70' }}
+               {% elif is_viewing %}
+                 bg-blue-600 border-blue-600 text-white shadow-sm
+               {% else %}
+                 bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300
+               {% endif %}">
+            <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0
+              {% if ph.status == 'concluida' %}bg-emerald-600 text-white
+              {% elif is_viewing %}bg-white text-blue-700
+              {% else %}bg-slate-200 text-slate-700{% endif %}">
+              {% if ph.status == 'concluida' %}&#10003;{% else %}{{ idx + 1 }}{% endif %}
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-bold truncate {{ 'text-white' if (is_viewing and ph.status != 'concluida') else 'text-slate-900' }}">
+                {{ ph.title }}
+              </div>
+              <div class="text-[10px] {{ 'text-blue-100' if (is_viewing and ph.status != 'concluida') else 'text-emerald-700 font-semibold' if ph.status == 'concluida' else 'text-slate-400' }}">
+                {% if ph.status == 'concluida' %}Concluída{% elif idx == ticket.current_phase_index %}Em execução agora{% else %}Aguardando{% endif %}
+              </div>
+            </div>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Painel Expansível: Mudar Status Geral (Pausar, Reabrir, Cancelar) e Notas Gerais -->
+    <form x-show="editTicketMeta" x-transition
+          action="/chamados/{{ ticket.id }}/status" method="post"
+          class="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+      <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+      <div class="sm:col-span-3">
+        <label class="block text-xs font-semibold text-slate-700 mb-1">Status do Chamado</label>
+        <select name="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+          <option value="em_andamento" {% if ticket.status == 'em_andamento' %}selected{% endif %}>Em Andamento</option>
+          <option value="pausado" {% if ticket.status == 'pausado' %}selected{% endif %}>Pausado / Aguardando Usuário</option>
+          <option value="concluido" {% if ticket.status == 'concluido' %}selected{% endif %}>Concluído</option>
+          <option value="cancelado" {% if ticket.status == 'cancelado' %}selected{% endif %}>Cancelado</option>
+        </select>
+      </div>
+      <div class="sm:col-span-7">
+        <label class="block text-xs font-semibold text-slate-700 mb-1">Observações Gerais do Chamado</label>
+        <input type="text" name="notes" value="{{ ticket.notes }}"
+               placeholder="Anotações gerais deste atendimento..."
+               class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+      <div class="sm:col-span-2 flex gap-2">
+        <button type="submit" class="w-full py-2 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold">
+          Salvar
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- 2. ATIVOS VINCULADOS A ESTE CHAMADO (Suporte a Múltiplos Ativos!)       -->
+  <!-- ======================================================================= -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div>
+        <h2 class="text-base font-bold text-slate-900">
+          Ativos Vinculados a este Atendimento ({{ ticket.linked_assets|length }})
+        </h2>
+        <p class="text-xs text-slate-500">
+          As regras automáticas das fases atualizarão estes ativos (status, usuário atual, setor e histórico).
+        </p>
+      </div>
+      <button @click="linkAssetModal = !linkAssetModal" type="button"
+              class="text-xs font-bold text-emerald-700 hover:underline self-start sm:self-center">
+        + Vincular outro ativo
+      </button>
+    </div>
+
+    {% if ticket.linked_assets %}
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {% for la in ticket.linked_assets %}
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800">
+                  Papel: {{ la.asset_role }}
+                </span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold
+                  {% if la.status_color == 'emerald' %}bg-emerald-100 text-emerald-800
+                  {% elif la.status_color == 'blue' %}bg-blue-100 text-blue-800
+                  {% elif la.status_color == 'amber' %}bg-amber-100 text-amber-800
+                  {% elif la.status_color == 'rose' %}bg-rose-100 text-rose-800
+                  {% else %}bg-slate-200 text-slate-700{% endif %}">
+                  {{ la.status_label }}
+                </span>
+              </div>
+
+              <a href="/ativos/{{ la.asset_id }}" target="_blank"
+                 class="block font-bold text-sm text-slate-900 hover:text-blue-600 truncate">
+                {{ la.display_name }}
+              </a>
+              <div class="text-xs font-mono text-slate-500">{{ la.tag_code }} ({{ la.type_name }})</div>
+              <div class="text-[11px] text-slate-500">
+                Usuário: <strong class="text-slate-700">{{ la.current_holder or 'Estoque' }}</strong>
+                {% if la.asset_hierarchy_name %} &bull; {{ la.asset_hierarchy_name }}{% endif %}
+              </div>
+            </div>
+
+            <form action="/chamados/{{ ticket.id }}/ativos/{{ la.asset_id }}/desvincular" method="post"
+                  onsubmit="return confirm('Desvincular este ativo do chamado?');">
+              <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+              <button type="submit" class="text-xs text-rose-600 hover:text-rose-800 font-bold px-1.5 py-0.5"
+                      title="Desvincular ativo">&times;</button>
+            </form>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <span>Nenhum ativo vinculado ainda. Vincule o Aparelho, Chip SIM ou Modem para que as regras automáticas atualizem o estoque!</span>
+        <button @click="linkAssetModal = true" type="button"
+                class="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold shrink-0">
+          + Vincular Ativo Agora
+        </button>
+      </div>
+    {% endif %}
+
+    <!-- Formulário Expansível para Vincular Novo Ativo com Filtro Rápido -->
+    <form x-show="linkAssetModal" x-transition method="get" action="/chamados/{{ ticket.id }}"
+          class="flex flex-wrap items-end gap-2">
+      <input type="hidden" name="phase" value="{{ view_phase_idx }}" />
+      <label class="grow text-xs font-bold text-slate-700">
+        Buscar no estoque
+        <input name="asset_q" value="{{ asset_q }}" placeholder="IMEI, ICCID ou modelo"
+               class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      </label>
+      <button class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold">Buscar</button>
+    </form>
+    <form x-show="linkAssetModal" x-transition
+          action="/chamados/{{ ticket.id }}/ativos/vincular" method="post"
+          class="p-4 rounded-xl bg-emerald-50/70 border border-emerald-300 space-y-3">
+      <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold text-emerald-950">Vincular Ativo ao Atendimento</span>
+        <a href="/ativos/novo" target="_blank" class="text-xs font-semibold text-blue-700 hover:underline">
+          + Não achou? Cadastrar novo ativo em outra aba
+        </a>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+        <div class="sm:col-span-3">
+          <label class="block text-xs font-bold text-slate-700 mb-1">1. Qual o papel deste ativo?</label>
+          <input type="text" name="asset_role" list="roles-sugeridos" value="{{ ticket.state.expected_asset_roles[0] if ticket.state.expected_asset_roles else 'Principal' }}"
+                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+          <datalist id="roles-sugeridos">
+            {% for r in ticket.state.expected_asset_roles %}
+              <option value="{{ r }}"></option>
+            {% endfor %}
+            <option value="Aparelho Celular"></option>
+            <option value="Chip SIM"></option>
+            <option value="Modem 4G/5G"></option>
+            <option value="Ativo Recolhido"></option>
+          </datalist>
+        </div>
+
+        <div class="sm:col-span-7">
+          <label class="block text-xs font-bold text-slate-700 mb-1">2. Escolha o ativo em estoque *</label>
+          <select name="asset_id" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+            <option value="">-- Clique para escolher --</option>
+            {% for a in available_assets %}
+              <option value="{{ a.id }}">
+                [{{ a.type_name }}] {{ a.tag_code }} — {{ a.display_name }} ({{ a.status_label }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="sm:col-span-2">
+          <button type="submit" class="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">
+            Vincular
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- 3. CORPO DO GUIA PASSO A PASSO: FASES (Esquerda) + EXECUÇÃO (Direita)   -->
+  <!-- ======================================================================= -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Coluna Esquerda (4 cols): Navegação pelas Fases + Anexos + Linha do Tempo -->
+    <div class="lg:col-span-4 space-y-5">
+
+      <!-- Trilha de Fases do Chamado -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <h3 class="text-base font-bold text-slate-900">Roteiro de Fases</h3>
+        <div class="space-y-2">
+          {% for ph in phases %}
+            {% set idx = loop.index0 %}
+            {% set is_viewing = (idx == view_phase_idx) %}
+            {% set is_current = (idx == ticket.current_phase_index and ticket.status != 'concluido') %}
+            <a href="/chamados/{{ ticket.id }}?phase={{ idx }}"
+               class="block p-3.5 rounded-xl border transition {{ 'bg-blue-50/90 border-blue-500 ring-1 ring-blue-300' if is_viewing else 'bg-slate-50 border-slate-200 hover:border-slate-300' }}">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm text-slate-900">{{ ph.title }}</span>
+                {% if ph.status == 'concluida' %}
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                    &#10003; Concluída
+                  </span>
+                {% elif is_current %}
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-600 text-white">
+                    Fase Atual
+                  </span>
+                {% else %}
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-slate-600">
+                    Pendente
+                  </span>
+                {% endif %}
+              </div>
+
+              {% set done_c = ph.tasks | selectattr('done') | list | length %}
+              <div class="text-[11px] text-slate-500 mt-1">
+                {{ done_c }}/{{ ph.tasks|length }} tarefa(s)
+                {% if ph.fields %} &bull; {{ ph.fields|length }} campo(s){% endif %}
+                {% if ph.rules %} &bull; <span class="text-purple-700 font-semibold">{{ ph.rules|length }} regra(s)</span>{% endif %}
+              </div>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Anexos e Fotos do Chamado -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <h3 class="text-base font-bold text-slate-900">Fotos & Termos Anexados ({{ ticket.attachments|length }})</h3>
+        <form action="/chamados/{{ ticket.id }}/anexos" method="post" enctype="multipart/form-data" class="space-y-2">
+          <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+          <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required
+                 class="block w-full text-xs text-slate-600" />
+          <input type="text" name="description" placeholder="Ex: Termo assinado, Foto do aparelho..."
+                 class="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs" />
+          <button type="submit"
+                  class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">
+            Anexar Foto / PDF ao Chamado
+          </button>
+        </form>
+
+        {% if ticket.attachments %}
+          <div class="space-y-2 pt-2">
+            {% for att in ticket.attachments %}
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0">
+                  <a href="/chamados/{{ ticket.id }}/anexos/{{ att.id }}/ver" target="_blank"
+                     class="font-bold text-blue-700 hover:underline truncate block">
+                    {{ att.original_filename }}
+                  </a>
+                  {% if att.description %}
+                    <div class="text-slate-500 truncate">{{ att.description }}</div>
+                  {% endif %}
+                </div>
+                <form action="/chamados/{{ ticket.id }}/anexos/{{ att.id }}/excluir" method="post"
+                      onsubmit="return confirm('Remover este anexo?');">
+                  <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+                  <button type="submit" class="text-rose-600 font-bold px-1.5">&times;</button>
+                </form>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- Linha do Tempo do Atendimento -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <h3 class="text-base font-bold text-slate-900">Histórico do Atendimento</h3>
+        <div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+          {% for ev in ticket.state.timeline %}
+            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <div class="flex items-center justify-between text-[11px] text-slate-400">
+                <strong class="{{ 'text-purple-700' if ev.actor == 'Regra Automática' else 'text-slate-700' }}">{{ ev.actor }}</strong>
+                <span>{{ ev.timestamp }}</span>
+              </div>
+              <div class="text-slate-700 mt-0.5">{{ ev.message }}</div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- Coluna Direita (8 cols): GUIA PASSO A PASSO DA FASE SELECIONADA       -->
+    <!-- ===================================================================== -->
+    <div class="lg:col-span-8 space-y-6">
+      {% if current_phase %}
+        <div class="bg-white rounded-2xl shadow-sm border-2 {{ 'border-emerald-300' if current_phase.status == 'concluida' else 'border-blue-500' }} p-6 space-y-6">
+
+          <!-- Cabeçalho da Fase -->
+          <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold {{ 'bg-emerald-100 text-emerald-800' if current_phase.status == 'concluida' else 'bg-blue-100 text-blue-800' }}">
+                  Fase {{ view_phase_idx + 1 }} de {{ phases|length }}
+                </span>
+                {% if current_phase.status == 'concluida' %}
+                  <span class="text-xs text-emerald-700 font-semibold">
+                    Concluída em {{ current_phase.completed_at }} por {{ current_phase.completed_by }}
+                  </span>
+                {% endif %}
+              </div>
+              <h2 class="text-xl font-bold text-slate-900 mt-1">{{ current_phase.title }}</h2>
+              {% if current_phase.description %}
+                <p class="text-xs sm:text-sm text-slate-600 mt-0.5">{{ current_phase.description }}</p>
+              {% endif %}
+            </div>
+          </div>
+
+          <!-- Caixa de Dica / Como Fazer desta Fase -->
+          {% if current_phase.help_text %}
+            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-950 space-y-1">
+              <div class="font-bold text-amber-800 uppercase tracking-wider text-[11px]">
+                💡 Dica / Como Fazer nesta Fase
+              </div>
+              <div>{{ current_phase.help_text }}</div>
+            </div>
+          {% endif %}
+
+          <!-- FORMULÁRIO UNIFICADO DA FASE: Checklist + Campos Obrigatórios + Observações + Botão Concluir Fase -->
+          <form action="/chamados/{{ ticket.id }}/fases/{{ view_phase_idx }}/processar" method="post" class="space-y-6">
+
+            <!-- A) Checklist de Tarefas da Fase -->
+            <div class="space-y-3">
+              <h3 class="text-sm font-bold uppercase tracking-wider text-slate-700">
+                1. Checklist de Tarefas da Fase
+              </h3>
+
+              {% if current_phase.tasks %}
+                <div class="space-y-2.5">
+                  {% for t in current_phase.tasks %}
+                    <label class="flex items-start gap-3.5 p-4 rounded-xl border cursor-pointer transition {{ 'bg-emerald-50/60 border-emerald-300' if t.done else 'bg-slate-50 border-slate-200 hover:border-blue-300' }}">
+                      <input type="checkbox"
+                             name="checked_tasks"
+                             value="{{ t.id }}"
+                             {% if t.done %}checked{% endif %}
+                             onchange="autoSaveTask({{ ticket.id }}, {{ view_phase_idx }}, '{{ t.id }}', this.checked)"
+                             class="mt-0.5 w-5 h-5 rounded text-blue-600 border-slate-300 focus:ring-blue-500" />
+                      <div class="flex-1 min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-semibold text-sm sm:text-base text-slate-900">{{ t.label }}</span>
+                          {% if t.required %}
+                            <span class="text-[11px] px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                              Obrigatória *
+                            </span>
+                          {% endif %}
+                        </div>
+                        {% if t.tip %}
+                          <div class="text-xs text-slate-600 mt-1 bg-white/80 px-2.5 py-1.5 rounded-lg border border-slate-200/80">
+                            <strong class="text-blue-700">Como fazer:</strong> {{ t.tip }}
+                          </div>
+                        {% endif %}
+                      </div>
+                    </label>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <p class="text-xs text-slate-500 italic">Nenhuma tarefa de checklist configurada para esta fase.</p>
+              {% endif %}
+            </div>
+
+            <!-- B) Campos Obrigatórios / Dados Coletados na Fase -->
+            {% if current_phase.fields %}
+              <div class="space-y-3 pt-4 border-t border-slate-100">
+                <h3 class="text-sm font-bold uppercase tracking-wider text-slate-700">
+                  2. Dados desta Fase (Usados pelas Regras Automáticas)
+                </h3>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {% for f in current_phase.fields %}
+                    {% set fval = current_phase.field_values.get(f.key, '') if current_phase.field_values else '' %}
+                    <div class="{{ 'sm:col-span-2' if f.field_type == 'textarea' else '' }}">
+                      <label class="block text-xs font-bold text-slate-700 mb-1">
+                        {{ f.label }}
+                        {% if f.required %}<span class="text-rose-600">* (Obrigatório)</span>{% endif %}
+                      </label>
+
+                      {% if f.key in holder_fields and f.field_type == 'text' and users %}
+                        <select name="field__{{ f.key }}" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+                          <option value="">Selecione o usuário</option>
+                          {% if fval and fval not in (users | map(attribute='holder') | list) %}
+                          <option value="{{ fval }}" selected>{{ fval }}</option>
+                          {% endif %}
+                          {% for user in users %}
+                          <option value="{{ user.holder }}" {% if fval == user.holder %}selected{% endif %}>{{ user.holder }}</option>
+                          {% endfor %}
+                        </select>
+                      {% elif f.field_type == 'hierarchy_select' %}
+                        <select name="field__{{ f.key }}"
+                                class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-blue-500 focus:outline-none">
+                          <option value="">-- Selecione o Setor / Localização --</option>
+                          {% for node in hierarchy_nodes %}
+                            <option value="{{ node.id }}" {% if fval|string == node.id|string %}selected{% endif %}>
+                              {{ node.full_path }}
+                            </option>
+                          {% endfor %}
+                        </select>
+                      {% elif f.field_type == 'select' %}
+                        <select name="field__{{ f.key }}"
+                                class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-blue-500 focus:outline-none">
+                          <option value="">-- Selecione --</option>
+                          {% for opt in f.options or [] %}
+                            <option value="{{ opt }}" {% if fval|string == opt|string %}selected{% endif %}>{{ opt }}</option>
+                          {% endfor %}
+                        </select>
+                      {% elif f.field_type == 'textarea' %}
+                        <textarea name="field__{{ f.key }}" rows="3"
+                                  placeholder="{{ f.placeholder or '' }}"
+                                  class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none">{{ fval }}</textarea>
+                      {% elif f.field_type == 'boolean' %}
+                        <label class="inline-flex items-center gap-2 pt-2 cursor-pointer">
+                          <input type="checkbox" name="field__{{ f.key }}" value="Sim"
+                                 {% if fval in ['Sim', 'true', '1', True] %}checked{% endif %}
+                                 class="w-4 h-4 rounded text-blue-600" />
+                          <span class="text-sm text-slate-700 font-medium">Sim</span>
+                        </label>
+                      {% else %}
+                        <input type="{{ 'number' if f.field_type == 'number' else 'date' if f.field_type == 'date' else 'text' }}"
+                               name="field__{{ f.key }}"
+                               value="{{ fval }}"
+                               placeholder="{{ f.placeholder or '' }}"
+                               class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none" />
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endif %}
+
+            <!-- C) Anotações / Observações da Fase -->
+            <div class="space-y-2 pt-4 border-t border-slate-100">
+              <label class="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                3. Observações / Anotações do Técnico nesta Fase
+              </label>
+              <textarea name="phase_notes" rows="2"
+                        placeholder="Anote qualquer detalhe, protocolo de operadora ou observação desta etapa..."
+                        class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none">{{ current_phase.phase_notes or '' }}</textarea>
+            </div>
+
+            <!-- D) Aviso das Regras Automáticas que serão disparadas ao concluir esta fase -->
+            {% if current_phase.rules %}
+              <div class="p-4 rounded-xl bg-purple-50 border border-purple-200 space-y-1.5 text-xs">
+                <div class="font-bold text-purple-950 flex items-center gap-1.5">
+                  <span>⚡ Automação configurada para o final desta fase (Regras A e B):</span>
+                </div>
+                <ul class="list-disc list-inside text-purple-900 space-y-0.5">
+                  {% for r in current_phase.rules %}
+                    <li>
+                      Nos ativos vinculados (<strong>{{ 'Todos' if r.target_asset_role == 'ALL' else r.target_asset_role }}</strong>):
+                      {% if r.set_status %}mudar status para <code>{{ r.set_status }}</code>; {% endif %}
+                      {% if r.set_holder_from_field == '__CLEAR__' %}esvaziar Usuário Atual; {% elif r.set_holder_from_field %}atualizar Usuário Atual com o campo <code>{{ r.set_holder_from_field }}</code>; {% endif %}
+                      {% if r.set_hierarchy_from_field %}atualizar Localização com o campo <code>{{ r.set_hierarchy_from_field }}</code>; {% endif %}
+                      e gravar movimentação <strong>{{ r.movement_type }}</strong> no histórico do ativo!
+                    </li>
+                  {% endfor %}
+                </ul>
+              </div>
+            {% endif %}
+
+            <!-- Log de Regras Já Executadas nesta Fase -->
+            {% if current_phase.rules_execution_log %}
+              <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-1">
+                <div class="font-bold text-emerald-800">&#10003; Regras Automáticas executadas nesta fase:</div>
+                <ul class="list-disc list-inside space-y-0.5">
+                  {% for rlog in current_phase.rules_execution_log %}
+                    <li>{{ rlog }}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+            {% endif %}
+
+            <!-- Botões de Ação da Fase -->
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-4 border-t border-slate-200">
+              <button type="submit" name="action_mode" value="save_only"
+                      class="px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm transition">
+                Salvar Rascunho da Fase
+              </button>
+
+              <button type="submit" name="action_mode" value="complete_phase"
+                      class="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md transition">
+                {% if view_phase_idx + 1 < phases|length %}
+                  &#10003; Concluir Fase e Avançar para a Fase {{ view_phase_idx + 2 }} &rarr;
+                {% else %}
+                  &#10003; Concluir Última Fase e Encerrar Chamado
+                {% endif %}
+              </button>
+            </div>
+
+          </form>
+
+        </div>
+      {% endif %}
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+async function autoSaveTask(ticketId, phaseIdx, taskId, isChecked) {
+  try {
+    const body = new URLSearchParams();
+    body.append("task_id", taskId);
+    body.append("done", isChecked ? "1" : "0");
+    const resp = await fetch(`/chamados/${ticketId}/fases/${phaseIdx}/toggle-task`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.progress) {
+        const bar = document.getElementById("progress-bar-fill");
+        const txt = document.getElementById("progress-counter-text");
+        if (bar) bar.style.width = data.progress.percent + "%";
+        if (txt) txt.textContent = `${data.progress.done_tasks}/${data.progress.total_tasks} tarefas marcadas (${data.progress.percent}%)`;
+      }
+      if (typeof showToast === "function") {
+        showToast(isChecked ? "Tarefa marcada e salva!" : "Tarefa desmarcada.", "info");
+      }
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+</script>
+
+{% endblock %}

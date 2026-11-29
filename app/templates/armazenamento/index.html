@@ -1,0 +1,325 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="space-y-6">
+
+  <!-- Cabeçalho -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <div>
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+        Segurança de Dados, Planilhas & Acesso na Rede
+      </span>
+      <h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
+        Backup, Exportações, Etiquetas QR & Guia de Rede
+      </h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+        Salve cópias dos seus roteiros e banco de dados, baixe planilhas Excel/CSV, imprima etiquetas QR Code e acesse pelo celular no Wi-Fi.
+      </p>
+    </div>
+
+  </div>
+
+  <!-- Bloco 1: Acesso Rápido no Celular / Outros PCs da Rede + Backup do Banco -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Acesso na Rede Local (5 cols) -->
+    <section class="lg:col-span-5 bg-slate-900 text-white rounded-2xl p-6 flex flex-col justify-between gap-4 shadow-md">
+      <div class="space-y-3">
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white">
+          Acesso no Celular e Colegas da Equipe
+        </span>
+        <h2 class="text-lg font-bold">Abra o Sistema no Wi-Fi / Rede Local</h2>
+        {% if network.enabled %}
+        <p class="text-xs sm:text-sm text-slate-300">
+          Aponte a câmera do seu celular para o QR Code abaixo ou digite este endereço no navegador de qualquer PC/celular da mesma rede:
+        </p>
+
+        <div class="rounded-xl bg-slate-800 border border-slate-700 p-3.5 flex items-center justify-between gap-2">
+          <a href="{{ network.url }}" target="_blank" class="text-base sm:text-lg font-mono font-bold text-amber-300 break-all hover:underline">
+            {{ network.url }}
+          </a>
+        </div>
+        <div class="text-xs text-slate-400">
+          Nome deste PC: <strong class="text-slate-200">{{ network.hostname }}</strong> &bull; IP Local: <strong class="text-slate-200">{{ network.ip }}</strong>
+        </div>
+        {% else %}
+        <p class="text-sm text-slate-300">O sistema está disponível neste computador. Para abrir pelo Wi-Fi, configure a senha da equipe no guia abaixo.</p>
+        {% endif %}
+      </div>
+
+      {% if network.enabled %}
+      <div class="flex items-center gap-4 pt-2">
+        <img src="/armazenamento/rede/qr" alt="QR Code da Rede Local" class="w-32 h-32 bg-white p-2 rounded-xl shrink-0 shadow" />
+        <div class="text-xs text-slate-300 space-y-1">
+          <div class="font-bold text-white">Dica Rápida:</div>
+          <p>Se o celular não abrir de primeira, veja o passo <strong>"1. Liberar a porta no Firewall"</strong> no guia no final desta página!</p>
+        </div>
+      </div>
+      {% endif %}
+    </section>
+
+    <!-- Backup do Banco SQLite + Exportação de Planilhas Excel e CSV (7 cols) -->
+    <div class="lg:col-span-7 space-y-6">
+
+      <!-- Exportar Planilhas Excel (.xlsx) e CSV -->
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">1. Exportar Dados para Excel (.xlsx) ou CSV</h2>
+          <p class="text-xs text-slate-500">
+            A planilha de Ativos em Excel já inclui automaticamente todas as colunas personalizadas que você criou (IMEI, ICCID, Linha, Operadora, etc.).
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <a href="/armazenamento/exportar/ativos.xlsx"
+             class="flex flex-col justify-between p-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition">
+            <span class="text-xs font-bold uppercase text-emerald-700">Planilha Excel</span>
+            <span class="text-sm font-bold text-slate-900 mt-1">Baixar Ativos (.xlsx)</span>
+            <span class="text-[11px] text-slate-500 mt-1">Com campos dinâmicos</span>
+          </a>
+
+          <a href="/armazenamento/exportar/movimentacoes.xlsx"
+             class="flex flex-col justify-between p-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 transition">
+            <span class="text-xs font-bold uppercase text-blue-700">Planilha Excel</span>
+            <span class="text-sm font-bold text-slate-900 mt-1">Histórico Movimentações (.xlsx)</span>
+            <span class="text-[11px] text-slate-500 mt-1">Entregas e manutenções</span>
+          </a>
+
+          <a href="/armazenamento/exportar/chamados.xlsx"
+             class="flex flex-col justify-between p-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 transition">
+            <span class="text-xs font-bold uppercase text-amber-800">Planilha Excel</span>
+            <span class="text-sm font-bold text-slate-900 mt-1">Relatório de Chamados (.xlsx)</span>
+            <span class="text-[11px] text-slate-500 mt-1">Atendimentos e status</span>
+          </a>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+          <span class="text-slate-500 font-medium">Ou baixar em formato CSV simples:</span>
+          <a href="/armazenamento/exportar/assets.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Ativos (.csv)</a>
+          <a href="/armazenamento/exportar/asset_movements.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Movimentações (.csv)</a>
+          <a href="/armazenamento/exportar/tickets.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Chamados (.csv)</a>
+        </div>
+      </section>
+
+      <!-- Backups do Banco SQLite Local -->
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">2. Cópias de Segurança (Backups do Banco de Dados)</h2>
+            <p class="text-xs text-slate-500">Os novos arquivos ZIP incluem o banco e os anexos cadastrados. Guarde uma cópia em outro local.
+</p>
+          </div>
+          <form action="/armazenamento/backup/criar" method="post">
+            <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">
+              + Gerar Novo Backup
+            </button>
+          </form>
+        </div>
+
+        <details class="rounded-xl border border-slate-200 p-3 text-sm">
+          <summary class="cursor-pointer font-semibold">Conferir uma restauração</summary>
+          <ol class="mt-2 list-decimal space-y-1 pl-5">
+            <li>Extraia o ZIP em uma pasta separada e confira se ela contém <code>sistema.db</code> e a pasta <code>anexos</code>, quando houver arquivos.</li>
+            <li>Para testar no aplicativo, pare o servidor e aponte <code>data_dir</code> em <code>config.json</code> para a pasta extraída. Inicie e confira os cadastros e a abertura dos anexos.</li>
+            <li>Depois do teste, aponte <code>data_dir</code> para a pasta em uso e inicie novamente.</li>
+          </ol>
+        </details>
+
+        <div class="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+          {% for backup in backups %}
+            <div class="py-2.5 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-xs sm:text-sm font-bold text-slate-800 truncate">{{ backup.filename }}</div>
+                <div class="text-[11px] text-slate-500">{{ backup.modified }} &bull; {{ (backup.size / 1024)|round(1) }} KB</div>
+              </div>
+              <a href="/armazenamento/backup/{{ backup.filename }}/download"
+                 class="px-3 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold shrink-0">
+                Baixar Arquivo
+              </a>
+            </div>
+          {% else %}
+            <p class="text-xs text-slate-500 py-3">Nenhum backup gerado ainda. Clique em "+ Gerar Novo Backup" acima!</p>
+          {% endfor %}
+        </div>
+      </section>
+
+    </div>
+
+  </div>
+
+  <!-- Bloco 2: Salvar / Exportar / Importar Roteiros (Layouts JSON) -->
+  <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
+      <div>
+        <h2 class="text-base font-bold text-slate-900">3. Exportar e Importar Roteiros (Layouts & Tipos de Ativo em JSON)</h2>
+        <p class="text-xs text-slate-500">
+          Salve seus layouts personalizados em arquivo <code>.json</code> para ter várias versões ou importar em outro computador.
+        </p>
+      </div>
+      <a href="/armazenamento/layouts/exportar"
+         class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm self-start sm:self-center shrink-0">
+        Baixar Pacote Completo de Layouts (.json)
+      </a>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Exportar um Layout Específico -->
+      <div class="lg:col-span-7 space-y-2">
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Ou baixar apenas um Roteiro (Layout) específico:</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {% for tpl in layouts %}
+            <a href="/armazenamento/layouts/exportar?template_id={{ tpl.id }}"
+               class="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 flex items-center justify-between gap-2 transition">
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-900 truncate">{{ tpl.name }}</div>
+                <div class="text-[11px] text-slate-500">{{ tpl.phases_count }} fases &bull; {{ tpl.tasks_count }} tarefas</div>
+              </div>
+              <span class="text-xs font-bold text-blue-600 shrink-0">Baixar .json</span>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Importar um Arquivo JSON -->
+      <div class="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-700">Importar / Restaurar Layout (.json)</div>
+        <p class="text-xs text-slate-500">
+          Selecione um arquivo <code>.json</code> exportado anteriormente para carregar novos tipos de ativo e roteiros de chamado:
+        </p>
+        <form action="/armazenamento/layouts/importar" method="post" enctype="multipart/form-data" class="space-y-3">
+          <input type="file" name="file" accept="application/json,.json" required
+                 class="block w-full text-xs text-slate-600 bg-white border border-slate-300 rounded-xl p-2" />
+          <button type="submit"
+                  class="w-full py-2 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition">
+            Importar Layouts do Arquivo JSON
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bloco 3: Gerador Visual e Intuitivo de Etiquetas QR Code para Impressão -->
+  <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4"
+           x-data="{
+             qrFilter: '',
+             selectAllVisible() {
+               document.querySelectorAll('.qr-asset-checkbox').forEach(cb => {
+                 if (cb.closest('label').offsetParent !== null) cb.checked = true;
+               });
+             },
+             unselectAll() {
+               document.querySelectorAll('.qr-asset-checkbox').forEach(cb => cb.checked = false);
+             }
+           }">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
+      <div>
+        <h2 class="text-base font-bold text-slate-900">4. Gerador de Etiquetas QR Code de Patrimônio / Ativos</h2>
+        <p class="text-xs text-slate-500">
+          Marque abaixo os ativos que deseja imprimir. Ao ler a etiqueta com a câmera do celular no Wi-Fi, ela abre direto a ficha e o histórico do equipamento!
+        </p>
+      </div>
+    </div>
+
+    {% if assets_list or q_asset %}
+      <form action="/armazenamento" method="get" class="flex flex-col sm:flex-row gap-2">
+        <input type="text" name="q_asset" value="{{ q_asset }}"
+               placeholder="Buscar ativo por código, nome, responsável..."
+               class="w-full sm:max-w-md rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+        <button class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">Buscar todos os ativos</button>
+      </form>
+      <form action="/armazenamento/qr/gerar" method="post" class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <input type="text" x-model="qrFilter"
+                 placeholder="Filtrar ativos por código, nome, modelo ou usuário..."
+                 class="w-full sm:max-w-md rounded-xl border border-slate-300 px-3.5 py-2 text-sm" />
+
+          <div class="flex items-center gap-2">
+            <button type="button" @click="selectAllVisible()"
+                    class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">
+              Marcar Todos Visíveis
+            </button>
+            <button type="button" @click="unselectAll()"
+                    class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-600">
+              Desmarcar
+            </button>
+            <button type="submit"
+                    class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm">
+              Gerar Folha de Etiquetas QR &rarr;
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto p-1">
+          {% for a in assets_list %}
+            <label x-show="!qrFilter || '{{ (a.tag_code ~ ' ' ~ a.display_name ~ ' ' ~ a.type_name ~ ' ' ~ (a.current_holder or '')) | lower | replace("'", "") }}'.includes(qrFilter.toLowerCase())"
+                   class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-blue-50/60 border border-slate-200 cursor-pointer transition">
+              <input type="checkbox" name="asset_ids" value="{{ a.id }}"
+                     class="qr-asset-checkbox w-4 h-4 rounded text-blue-600 border-slate-300" />
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-bold text-slate-900 truncate">{{ a.display_name }}</div>
+                <div class="text-[11px] text-slate-500 font-mono truncate">{{ a.tag_code }} &bull; {{ a.type_name }}</div>
+              </div>
+            </label>
+          {% endfor %}
+        </div>
+        {% if assets_result['pages'] > 1 %}
+        <nav class="flex justify-center gap-2">
+          {% for page_num in range(1, assets_result['pages'] + 1) %}
+            {% if page_num == 1 or page_num == assets_result['pages'] or (page_num >= assets_result['page'] - 2 and page_num <= assets_result['page'] + 2) %}
+              <a href="/armazenamento?q_asset={{ q_asset }}&page_asset={{ page_num }}" class="w-9 h-9 inline-flex items-center justify-center rounded-lg text-xs font-bold {{ 'bg-blue-600 text-white' if page_num == assets_result['page'] else 'bg-white border border-slate-200 text-slate-700' }}">{{ page_num }}</a>
+            {% endif %}
+          {% endfor %}
+        </nav>
+        {% endif %}
+      </form>
+    {% else %}
+      <div class="p-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+        Nenhum ativo cadastrado ainda. Cadastre seus celulares, chips ou modems em <a href="/ativos/novo" class="text-blue-600 font-bold underline">Estoque & Ativos</a> para gerar etiquetas QR Code!
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- Bloco 4: Guia Passo a Passo de Rede Local, Firewall do Windows, IP Fixo, NSSM e Tailscale -->
+  <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-5">
+    <div>
+      <h2 class="text-base font-bold text-slate-900">5. Guia Passo a Passo: Liberar Rede no Windows, Iniciar Sozinho e Acesso Externo</h2>
+      <p class="text-xs text-slate-500">Instruções simples para configurar seu computador como servidor da equipe.</p>
+    </div>
+
+    <p class="text-sm text-slate-600">Para habilitar o acesso na rede autorizada, abra o PowerShell na pasta do projeto. O usuário de acesso é <strong>equipe</strong>. A senha fica apenas no ambiente do processo iniciado por este terminal.</p>
+    <pre class="overflow-x-auto rounded-xl bg-slate-900 p-3 text-xs text-slate-100"><code>$senha = Read-Host "Senha da equipe" -AsSecureString
+$env:SUPORTE_TI_PASSWORD = ([pscredential]::new('equipe', $senha)).GetNetworkCredential().Password
+.\iniciar.bat</code></pre>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs sm:text-sm">
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <h3 class="font-bold text-slate-900">1. Liberar a porta {{ network.port }} no Firewall do Windows</h3>
+        <p class="text-slate-600">Para que celulares e outros PCs da rede acessem o seu IP, abra o <strong>PowerShell como Administrador</strong> uma única vez e cole este comando:</p>
+        <code class="block bg-slate-900 text-amber-300 rounded-xl p-3 text-xs break-all select-all">netsh advfirewall firewall add rule name="Suporte TI Telefonia" dir=in action=allow protocol=TCP localport={{ network.port }} profile=private remoteip=localsubnet</code>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <h3 class="font-bold text-slate-900">2. Deixar o IP Fixo no seu Windows</h3>
+        <p class="text-slate-600">
+          Para o número do seu IP (<code>{{ network.ip }}</code>) não mudar quando o PC reiniciar:
+          vá em <strong>Configurações do Windows &gt; Rede e Internet &gt; Propriedades da sua placa Wi-Fi/Cabo &gt; Atribuição de IP (Editar para Manual / IPv4)</strong> e fixe o IP atual com a máscara <code>255.255.255.0</code> e o Gateway da sua rede.
+        </p>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <h3 class="font-bold text-slate-900">3. Iniciar Junto com o Windows (NSSM)</h3>
+        <p class="text-slate-600">Se quiser que o sistema suba em segundo plano sem janela aberta quando ligar o PC, baixe o utilitário gratuito <strong>NSSM</strong> e rode no terminal Administrador:</p>
+        <code class="block bg-slate-900 text-emerald-300 rounded-xl p-3 text-xs break-all select-all">nssm install SuporteTITelefonia "D:\Antigravity\gerenciador-chamados\iniciar.bat"</code>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <h3 class="font-bold text-slate-900">4. Acessar de Fora da Empresa (Tailscale)</h3>
+        <p class="text-slate-600">
+          Use o acesso remoto aprovado pela equipe de TI. Configure uma conexão privada ou HTTPS e mantenha a senha da equipe habilitada.
+        </p>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+{% endblock %}

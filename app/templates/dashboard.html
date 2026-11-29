@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="space-y-6">
+
+  <!-- Cabeçalho operacional e ações rápidas -->
+  <div class="dashboard-hero bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+    <div class="min-w-0">
+      <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-bold bg-blue-50 text-blue-700 border border-blue-100">
+        Central de atendimento
+      </span>
+      <h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-2">
+        Bom trabalho, {{ current_technician }}.
+      </h1>
+      <p class="text-sm text-slate-500 mt-1 max-w-2xl">
+        Continue um atendimento, encontre um ativo ou cadastre um novo item sem sair desta central.
+      </p>
+    </div>
+
+    <div class="dashboard-actions flex flex-wrap items-center gap-2.5">
+      <a href="/chamados/novo"
+         class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition">
+        <span>+ Novo Atendimento (Chamado)</span>
+      </a>
+      <a href="/ativos/novo"
+         class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition">
+        <span>+ Novo Ativo</span>
+      </a>
+      <a href="/modelos"
+         class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-sm shadow-sm transition">
+        <span>Layouts de Chamado</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Indicadores operacionais -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+    <a href="/chamados" class="bg-white p-4 sm:p-5 border border-slate-200 border-l-4 border-l-blue-600 shadow-sm hover:-translate-y-0.5 hover:border-slate-300 transition block">
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Chamados em Andamento</span>
+      <div class="text-3xl font-extrabold text-blue-600 mt-1">{{ summary.open_tickets }}</div>
+      <span class="text-xs text-blue-600 font-medium mt-2 inline-block">Abrir guia passo a passo &rarr;</span>
+    </a>
+
+    <a href="/ativos" class="bg-white p-4 sm:p-5 border border-slate-200 border-l-4 border-l-emerald-600 shadow-sm hover:-translate-y-0.5 hover:border-slate-300 transition block">
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Ativos Cadastrados</span>
+      <div class="text-3xl font-extrabold text-slate-900 mt-1">{{ summary.assets_count }}</div>
+      <span class="text-xs text-emerald-600 font-medium mt-2 inline-block">Pronto p/ +1.000 itens &rarr;</span>
+    </a>
+
+    <a href="/configuracao?tab=hierarquias" class="bg-white p-4 sm:p-5 border border-slate-200 border-l-4 border-l-violet-500 shadow-sm hover:-translate-y-0.5 hover:border-slate-300 transition block">
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Itens de Hierarquia</span>
+      <div class="text-3xl font-extrabold text-slate-900 mt-1">{{ summary.hierarchy_count }}</div>
+      <span class="text-xs text-purple-600 font-medium mt-2 inline-block">Setores e Operadoras &rarr;</span>
+    </a>
+
+    <a href="/modelos" class="bg-white p-4 sm:p-5 border border-slate-200 border-l-4 border-l-amber-500 shadow-sm hover:-translate-y-0.5 hover:border-slate-300 transition block">
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Layouts de Chamado</span>
+      <div class="text-3xl font-extrabold text-slate-900 mt-1">{{ summary.templates_count }}</div>
+      <span class="text-xs text-amber-600 font-medium mt-2 inline-block">Modelos com fases &rarr;</span>
+    </a>
+  </div>
+
+  <!-- Chamados Recentes / Em Atendimento -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
+      <div>
+        <h2 class="text-lg font-bold text-slate-900">Atendimentos Recentes (Guia Passo a Passo)</h2>
+        <p class="text-xs text-slate-500">Retome seus chamados de onde parou ou inicie um novo atendimento guiado.</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <a href="/chamados" class="text-xs font-semibold text-slate-600 hover:underline">Ver todos</a>
+        <a href="/chamados/novo" class="text-sm font-semibold text-blue-600 hover:text-blue-800">+ Iniciar Atendimento</a>
+      </div>
+    </div>
+
+    {% if summary.recent_tickets %}
+      <div class="divide-y divide-slate-100 mt-2">
+        {% for t in summary.recent_tickets %}
+          <div class="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2 py-0.5 rounded text-xs font-mono font-bold bg-slate-900 text-amber-300">#{{ t.external_ref }}</span>
+                <a href="/chamados/{{ t.id }}" class="font-bold text-sm text-slate-900 hover:text-blue-600">{{ t.title }}</a>
+                <span class="text-xs px-2 py-0.5 rounded-full font-semibold {{ 'bg-blue-100 text-blue-800' if t.status == 'em_andamento' else 'bg-emerald-100 text-emerald-800' if t.status == 'concluido' else 'bg-slate-200 text-slate-700' }}">
+                  {{ t.status }}
+                </span>
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5">
+                Layout: {{ t.template_name_snapshot }} &bull; Solicitante: {{ t.requester_name or '-' }} &bull; Técnico: {{ t.technician }}
+              </div>
+            </div>
+            <a href="/chamados/{{ t.id }}" class="px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold self-start sm:self-center">
+              Abrir Checklist &rarr;
+            </a>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="p-6 text-center text-xs text-slate-500">
+        Nenhum chamado em atendimento no momento. Clique em <strong>"+ Novo Atendimento (Chamado)"</strong> no topo para testar!
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Tipos de Ativo Configurados no Momento -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
+      <div>
+        <h2 class="text-lg font-bold text-slate-900">Tipos de Ativo e Campos Dinâmicos Atuais</h2>
+        <p class="text-xs text-slate-500">Estes tipos já estão salvos no seu banco local e podem ser alterados ou criados novos a qualquer momento.</p>
+      </div>
+      <a href="/configuracao?tab=tipos" class="text-sm font-semibold text-blue-600 hover:text-blue-800">
+        + Criar ou Editar Tipos de Ativo
+      </a>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+      {% for et in summary.entity_types %}
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/60 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-bold text-slate-900 text-base">{{ et.name }}</h3>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-medium">
+                {{ et.fields|length }} campos
+              </span>
+            </div>
+            <p class="text-xs text-slate-500 mt-1">{{ et.description or 'Sem descrição' }}</p>
+
+            <div class="mt-3 flex flex-wrap gap-1.5">
+              {% for f in et.fields %}
+                <span class="text-[11px] px-2 py-0.5 rounded-md border {{ 'bg-blue-50 border-blue-200 text-blue-800 font-medium' if f.required else 'bg-white border-slate-200 text-slate-600' }}">
+                  {{ f.label }}{% if f.required %} *{% endif %}
+                </span>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div class="mt-4 pt-3 border-t border-slate-200/80 flex items-center justify-between text-xs">
+            <span class="text-slate-500">{{ et.assets_count }} ativo(s)</span>
+            <a href="/configuracao?tab=tipos&type_id={{ et.id }}" class="font-semibold text-blue-600 hover:underline">
+              Editar campos e status &rarr;
+            </a>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Informações do Armazenamento Local -->
+  <div class="bg-slate-900 text-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 text-xs">
+    <div class="space-y-1">
+      <div class="font-semibold text-white text-sm">Armazenamento 100% Local (SQLite WAL Ativado)</div>
+      <div>Pasta de Dados: <code class="bg-slate-800 px-2 py-0.5 rounded text-amber-300">{{ summary.data_dir }}</code></div>
+      <div>Arquivo do Banco: <code class="bg-slate-800 px-2 py-0.5 rounded text-emerald-300">{{ summary.db_path }}</code></div>
+    </div>
+    <a href="/configuracao?tab=geral" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-medium self-start sm:self-center">
+      Alterar Pasta / Equipe
+    </a>
+  </div>
+
+</div>
+
+{% endblock %}

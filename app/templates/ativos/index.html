@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="space-y-5">
+  <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+    <div>
+      <p class="text-xs font-bold uppercase text-blue-700">Controle de ativos</p>
+      <h1 class="text-2xl font-bold text-slate-900">Ativos cadastrados</h1>
+      <p class="text-sm text-slate-500">{{ result['total'] }} ativo(s) encontrado(s)</p>
+    </div>
+    <a href="/ativos/novo" class="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700">+ Novo ativo</a>
+  </div>
+
+  <form method="get" action="/ativos" class="grid grid-cols-1 md:grid-cols-12 gap-3 bg-white border border-slate-200 rounded-xl p-4">
+    <div class="md:col-span-4">
+      <label class="block text-xs font-bold text-slate-600 mb-1">Buscar</label>
+      <input name="q" value="{{ q }}" placeholder="Código, nome, responsável ou CR" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+    </div>
+    <div class="md:col-span-3">
+      <label class="block text-xs font-bold text-slate-600 mb-1">Tipo</label>
+      <select name="type_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+        <option value="">Todos</option>
+        {% for type in entity_types %}
+          <option value="{{ type.id }}" {% if selected_type == type.id %}selected{% endif %}>{{ type.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="md:col-span-2">
+      <label class="block text-xs font-bold text-slate-600 mb-1">Status</label>
+      <select name="status" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+        <option value="">Todos</option>
+        {% set ns = namespace(statuses=[]) %}
+        {% for type in entity_types %}
+          {% for status in type.statuses %}
+            {% if status.key not in ns.statuses %}
+              {% set ns.statuses = ns.statuses + [status.key] %}
+              <option value="{{ status.key }}" {% if selected_status == status.key %}selected{% endif %}>{{ status.label }}</option>
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+      </select>
+    </div>
+    <div class="md:col-span-2">
+      <label class="block text-xs font-bold text-slate-600 mb-1">CR / Localização</label>
+      <select name="hierarchy_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+        <option value="">Todas</option>
+        {% for node in hierarchy_nodes %}
+          <option value="{{ node.id }}" {% if selected_hierarchy == node.id %}selected{% endif %}>{{ node.full_path }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="md:col-span-1 flex items-end">
+      <button type="submit" class="w-full h-10 rounded-lg bg-slate-800 text-white text-sm font-bold hover:bg-slate-900">Filtrar</button>
+    </div>
+  </form>
+
+  <div class="hidden md:block bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full divide-y divide-slate-200">
+        <thead class="bg-slate-50">
+          <tr class="text-left text-xs font-bold uppercase text-slate-500">
+            <th class="px-4 py-3">Ativo</th>
+            <th class="px-4 py-3">Tipo</th>
+            <th class="px-4 py-3">Status</th>
+            <th class="px-4 py-3">Responsável</th>
+            <th class="px-4 py-3">CR / Localização</th>
+            <th class="px-4 py-3"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for asset in result['items'] %}
+          <tr class="text-sm hover:bg-slate-50">
+            <td class="px-4 py-3">
+              <a href="/ativos/{{ asset.id }}" class="font-bold text-slate-900 hover:text-blue-700">{{ asset.display_name }}</a>
+              <div class="text-xs text-slate-500 font-mono">{{ asset.tag_code }}</div>
+              {% if asset.table_fields %}
+                <div class="flex flex-wrap gap-1.5 mt-1">
+                  {% for tf in asset.table_fields %}
+                    <span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                      <strong class="text-slate-500">{{ tf.label }}:</strong> {{ tf.value }}
+                    </span>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-slate-600">{{ asset.type_name }}</td>
+            <td class="px-4 py-3">
+              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold
+                {% if asset.status_color == 'emerald' %}bg-emerald-100 text-emerald-800
+                {% elif asset.status_color == 'blue' %}bg-blue-100 text-blue-800
+                {% elif asset.status_color == 'amber' %}bg-amber-100 text-amber-800
+                {% elif asset.status_color == 'rose' %}bg-rose-100 text-rose-800
+                {% elif asset.status_color == 'purple' %}bg-purple-100 text-purple-800
+                {% else %}bg-slate-100 text-slate-700{% endif %}">
+                {{ asset.status_label }}
+              </span>
+            </td>
+            <td class="px-4 py-3 text-slate-600">{{ asset.current_holder or '-' }}</td>
+            <td class="px-4 py-3 text-slate-600">{{ asset.hierarchy_name or '-' }}</td>
+            <td class="px-4 py-3 text-right"><a href="/ativos/{{ asset.id }}" class="text-blue-600 text-xs font-bold">Abrir</a></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="px-4 py-10 text-center text-sm text-slate-500">Nenhum ativo encontrado.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="md:hidden space-y-3">
+    {% for asset in result['items'] %}
+    <article class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <a href="/ativos/{{ asset.id }}" class="block font-bold text-slate-900 leading-snug">{{ asset.display_name }}</a>
+          <div class="text-xs text-slate-500 font-mono mt-1 break-all">{{ asset.tag_code }}</div>
+        </div>
+        <a href="/ativos/{{ asset.id }}" class="shrink-0 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold">Abrir</a>
+      </div>
+      <div class="grid grid-cols-2 gap-x-3 gap-y-2 mt-4 pt-3 border-t border-slate-100 text-xs">
+        <div><span class="block text-slate-400">Tipo</span><strong class="text-slate-700">{{ asset.type_name }}</strong></div>
+        <div><span class="block text-slate-400">Status</span><strong class="text-slate-700">{{ asset.status_label }}</strong></div>
+        <div><span class="block text-slate-400">Responsável</span><strong class="text-slate-700">{{ asset.current_holder or '-' }}</strong></div>
+        <div><span class="block text-slate-400">CR / Localização</span><strong class="text-slate-700">{{ asset.hierarchy_name or '-' }}</strong></div>
+      </div>
+      {% if asset.table_fields %}
+      <div class="flex flex-wrap gap-1.5 mt-3">
+        {% for tf in asset.table_fields %}
+        <span class="text-[11px] px-2 py-1 rounded-md bg-slate-100 text-slate-700">{{ tf.label }}: {{ tf.value }}</span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </article>
+    {% else %}
+    <div class="bg-white border border-slate-200 rounded-xl px-4 py-10 text-center text-sm text-slate-500">Nenhum ativo encontrado.</div>
+    {% endfor %}
+  </div>
+
+  {% if result['pages'] > 1 %}
+  <nav class="flex items-center justify-center gap-2">
+    {% set base = {'q': q, 'type_id': selected_type or '', 'status': selected_status, 'hierarchy_id': selected_hierarchy or ''} | urlencode %}
+    {% for page_num in range(1, result['pages'] + 1) %}
+      {% if page_num == 1 or page_num == result['pages'] or (page_num >= result['page'] - 2 and page_num <= result['page'] + 2) %}
+        <a href="/ativos?{{ base }}&page={{ page_num }}" class="w-9 h-9 inline-flex items-center justify-center rounded-lg text-sm font-bold {{ 'bg-blue-600 text-white' if page_num == result['page'] else 'bg-white border border-slate-200 text-slate-700' }}">{{ page_num }}</a>
+      {% elif page_num == result['page'] - 3 or page_num == result['page'] + 3 %}
+        <span class="text-slate-400">…</span>
+      {% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+</div>
+{% endblock %}
