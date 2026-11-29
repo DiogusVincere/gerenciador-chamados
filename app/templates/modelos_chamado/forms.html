@@ -1,0 +1,167 @@
+{% set input = 'mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm' %}
+{% set save = 'rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700' %}
+
+{% macro task_form(path, task=none) %}
+<form action="{{ path }}/tarefas/salvar" method="post" class="space-y-3 p-3">
+  {% if task %}<input type="hidden" name="task_id" value="{{ task.id }}" />{% endif %}
+  <label class="block text-sm font-semibold">O que a pessoa deve fazer?
+    <input name="label" required value="{{ task.label if task else '' }}" placeholder="Ex.: Conferir o IMEI" class="{{ input }}" />
+  </label>
+  <label class="flex items-center gap-2 text-sm">
+    <input type="checkbox" name="required" value="1" {% if not task or task.required %}checked{% endif %} />
+    Exigir antes de continuar
+  </label>
+  <details {% if task and task.tip %}open{% endif %}>
+    <summary class="cursor-pointer text-sm font-semibold text-slate-600">Dica de como fazer</summary>
+    <textarea name="tip" rows="2" aria-label="Dica de como fazer" class="{{ input }}">{{ task.tip if task else '' }}</textarea>
+  </details>
+  <button class="{{ save }}">{{ 'Salvar tarefa' if task else 'Adicionar tarefa' }}</button>
+</form>
+{% endmacro %}
+
+{% macro field_form(path, field=none) %}
+<form action="{{ path }}/campos/salvar" method="post" class="space-y-3 p-3"
+      x-data="{ answer: {{ (field.field_type if field else 'text') | tojson | forceescape }} }">
+  {% if field %}<input type="hidden" name="existing_key" value="{{ field.key }}" />{% endif %}
+  <div class="grid gap-3 sm:grid-cols-2">
+    <label class="block text-sm font-semibold">O que deve ser preenchido?
+      <input name="label" required value="{{ field.label if field else '' }}" placeholder="Ex.: Número do protocolo" class="{{ input }}" />
+    </label>
+    <label class="block text-sm font-semibold">Tipo de resposta
+      <select name="field_type" x-model="answer" class="{{ input }}">
+        {% for kind, label in field_types.items() %}
+        <option value="{{ kind }}" {% if field and field.field_type == kind %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <label :style="{ display: (answer === 'select') ? '' : 'none' }" x-cloak class="block text-sm font-semibold">Opções de resposta, uma por linha
+    <textarea name="options_raw" rows="3" :required="answer === 'select'" class="{{ input }}">{{ field.options | default([]) | join('\n') if field else '' }}</textarea>
+  </label>
+  <label class="flex items-center gap-2 text-sm">
+    <input type="checkbox" name="required" value="1" {% if not field or field.required %}checked{% endif %} /> Resposta obrigatória
+  </label>
+  <details {% if field and field.placeholder %}open{% endif %}>
+    <summary class="cursor-pointer text-sm font-semibold text-slate-600">Exemplo de resposta</summary>
+    <input name="placeholder" value="{{ field.placeholder | default('') if field else '' }}" aria-label="Exemplo de resposta" class="{{ input }}" />
+  </details>
+  <button class="{{ save }}">{{ 'Salvar pergunta' if field else 'Adicionar pergunta' }}</button>
+</form>
+{% endmacro %}
+
+{% macro action_form(path, phase, rule=none) %}
+<form action="{{ path }}/regras/salvar" method="post" class="space-y-3 p-3"
+      x-data="{ preset: '{{ 'custom' if rule else 'status' }}' }">
+  {% if rule %}<input type="hidden" name="rule_id" value="{{ rule.id }}" />{% endif %}
+  {% set selected_holder = rule.set_holder_from_field | default('') if rule else '' %}
+  {% set selected_location = rule.set_hierarchy_from_field | default('') if rule else '' %}
+  {% set selected_movement = rule.movement_type | default('RegraAutomatica') if rule else 'RegraAutomatica' %}
+
+  <label class="block text-sm font-semibold">O que acontece ao concluir?
+    <select name="preset" x-model="preset" data-stock-status="{{ stock_status }}"
+            @change="if (preset === 'return' && $el.dataset.stockStatus) $refs.nextStatus.value = $el.dataset.stockStatus"
+            class="{{ input }}">
+      <option value="status">Mudar a situação do item</option>
+      <option value="delivery">Registrar uma entrega</option>
+      <option value="return">Registrar uma devolução</option>
+      <option value="copy">Copiar uma resposta para o cadastro do item</option>
+      <option value="custom" {% if rule %}selected{% endif %}>Combinar ações</option>
+    </select>
+  </label>
+
+  <label :style="{ display: (preset !== 'copy') ? '' : 'none' }" class="block text-sm font-semibold">Nova situação
+    <select name="set_status" x-ref="nextStatus" :disabled="preset === 'copy'" :required="preset !== 'copy' && preset !== 'custom'" class="{{ input }}">
+      <option value="" {% if not rule or not rule.set_status %}selected{% endif %}>Selecione a situação</option>
+      {% if rule and rule.set_status and rule.set_status not in all_statuses %}
+      <option value="{{ rule.set_status }}" selected>Situação atual da regra · não cadastrada</option>
+      {% endif %}
+      {% for key, label in all_statuses.items() %}
+      <option value="{{ key }}" {% if rule and rule.set_status == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <p :style="{ display: (preset === 'delivery') ? '' : 'none' }" x-cloak class="text-sm text-slate-600">A entrega pode criar as perguntas Quem recebe? e CR de destino para esta etapa.</p>
+  <p :style="{ display: (preset === 'return') ? '' : 'none' }" x-cloak class="text-sm text-slate-600">A devolução retira o responsável atual do item.</p>
+
+  <div :style="{ display: (preset === 'delivery' || preset === 'custom') ? '' : 'none' }" x-cloak class="grid gap-3 sm:grid-cols-2">
+    <label class="block text-sm font-semibold">Quem fica com o item?
+      <select name="set_holder_from_field" :disabled="preset !== 'delivery' && preset !== 'custom'" class="{{ input }}">
+        <option value="" x-text="preset === 'delivery' ? 'Criar a pergunta Quem recebe?' : 'Manter o responsável'"></option>
+        <option value="__CLEAR__" :style="{ display: (preset === 'custom') ? '' : 'none' }" {% if selected_holder == '__CLEAR__' %}selected{% endif %}>Retirar o responsável</option>
+        {% for field in phase.fields if field.field_type in ('text', 'select', 'textarea') or field.key == selected_holder %}
+        <option value="{{ field.key }}" {% if selected_holder == field.key %}selected{% endif %}>Resposta de: {{ field.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="block text-sm font-semibold">Para qual CR ou local?
+      <select name="set_hierarchy_from_field" :disabled="preset !== 'delivery' && preset !== 'custom'" class="{{ input }}">
+        <option value="" x-text="preset === 'delivery' ? 'Criar a pergunta CR de destino' : 'Manter o local'"></option>
+        {% for field in phase.fields if field.field_type == 'hierarchy_select' %}
+        <option value="{{ field.key }}" {% if selected_location == field.key %}selected{% endif %}>Resposta de: {{ field.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <div :style="{ display: (preset === 'custom' || preset === 'copy') ? '' : 'none' }" x-cloak class="grid gap-3 sm:grid-cols-2">
+    <label class="block text-sm font-semibold">Resposta a copiar
+      <select name="copy_from_phase_field" :disabled="preset !== 'custom' && preset !== 'copy'" :required="preset === 'copy'" class="{{ input }}">
+        <option value="">{{ 'Selecione a pergunta' if phase.fields else 'Adicione uma pergunta à etapa' }}</option>
+        {% for field in phase.fields %}
+        <option value="{{ field.key }}" {% if rule and rule.copy_from_phase_field == field.key %}selected{% endif %}>{{ field.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="block text-sm font-semibold">Salvar no cadastro do item
+      <select name="copy_field_to_custom_key" :disabled="preset !== 'custom' && preset !== 'copy'" :required="preset === 'copy'" class="{{ input }}">
+        <option value="">Selecione o campo do item</option>
+        {% for key, label in all_custom_fields.items() %}
+        <option value="{{ key }}" {% if rule and rule.copy_field_to_custom_key == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <div :style="{ display: (preset === 'custom') ? '' : 'none' }" x-cloak>
+    <label class="block text-sm font-semibold">Movimentação registrada
+      <select name="movement_type" :disabled="preset !== 'custom'" class="{{ input }}">
+        {% if selected_movement not in movement_types %}<option value="{{ selected_movement }}" selected>{{ selected_movement }}</option>{% endif %}
+        {% for key, label in movement_types.items() %}
+        <option value="{{ key }}" {% if selected_movement == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <details {% if rule and rule.target_asset_role != 'ALL' %}open{% endif %}>
+    <summary class="cursor-pointer text-sm font-semibold text-slate-600">Quais itens recebem a ação e o que aparece no histórico?</summary>
+    <div class="mt-2 grid gap-3 sm:grid-cols-2">
+      <label class="block text-sm font-semibold">Aplicar a
+        <select name="target_asset_role" class="{{ input }}">
+          <option value="ALL">Todos os itens do atendimento</option>
+          {% if rule and rule.target_asset_role not in tpl.structure.expected_asset_roles and rule.target_asset_role != 'ALL' %}
+          <option value="{{ rule.target_asset_role }}" selected>{{ rule.target_asset_role }}</option>
+          {% endif %}
+          {% for role in tpl.structure.expected_asset_roles %}
+          <option value="{{ role }}" {% if rule and rule.target_asset_role == role %}selected{% endif %}>{{ role }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="block text-sm font-semibold">Nota no histórico
+        <input name="movement_note" value="{{ rule.movement_note | default('') if rule else '' }}" placeholder="Opcional" class="{{ input }}" />
+      </label>
+    </div>
+  </details>
+  <button class="{{ save }}">{{ 'Salvar ação' if rule else 'Adicionar ação' }}</button>
+</form>
+{% endmacro %}
+
+{% macro order_controls(label) %}
+<div class="flex shrink-0 gap-1">
+  <button type="button" data-sort-move="up" aria-label="Subir {{ label }}" title="Subir"
+          class="rounded px-2 py-1 text-sm font-bold text-blue-700 hover:bg-blue-50 disabled:text-slate-300">↑</button>
+  <button type="button" data-sort-move="down" aria-label="Descer {{ label }}" title="Descer"
+          class="rounded px-2 py-1 text-sm font-bold text-blue-700 hover:bg-blue-50 disabled:text-slate-300">↓</button>
+</div>
+{% endmacro %}

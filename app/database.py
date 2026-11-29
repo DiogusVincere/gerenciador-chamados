@@ -190,6 +190,7 @@ def init_db() -> None:
         conn.execute("BEGIN IMMEDIATE")
         _seed_initial_data(conn)
         _install_delivery_models(conn)
+        _install_item_delivery_model(conn)
 
 
 def _seed_initial_data(conn: sqlite3.Connection) -> None:
@@ -799,3 +800,41 @@ def _install_delivery_models(conn: sqlite3.Connection) -> None:
                 break
 
     conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (migration, ts))
+
+
+def _install_item_delivery_model(conn: sqlite3.Connection) -> None:
+    marker = "item_delivery_model_v1"
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (marker,)).fetchone():
+        return
+    types = ["celular-corporativo", "chip-sim-linha"]
+    configured = {row["slug"]: json.loads(row["statuses_schema"]) for row in conn.execute(
+        "SELECT slug, statuses_schema FROM entity_types WHERE slug IN (?, ?)", types,
+    )}
+    if all(any(status["key"] == "em_uso" for status in configured.get(slug, [])) for slug in types):
+        structure = {
+            "expected_asset_roles": ["Principal"],
+            "allowed_asset_types": types,
+            "required_asset_types": [],
+            "require_item_recipients": True,
+            "phases": [{
+                "id": "conferir_entrega",
+                "title": "Conferir e entregar",
+                "description": "Adicione os aparelhos ou chips e selecione quem recebe cada item.",
+                "tasks": [{"id": "conferir_itens", "label": "Conferir os itens e os usuários selecionados", "required": True}],
+                "fields": [],
+                "rules": [{
+                    "id": "entregar_por_item", "trigger": "on_phase_complete", "target_asset_role": "ALL",
+                    "action_type": "update_asset", "set_status": "em_uso", "movement_type": "Entrega",
+                    "movement_note": "Entrega registrada para o destinatário do item.",
+                }],
+            }],
+        }
+        ts = now_iso()
+        conn.execute("""
+            INSERT INTO ticket_templates
+            (slug, name, category, description, icon, structure_json, is_active, sort_order, created_at, updated_at)
+            VALUES ('entrega-por-item', ?, 'Telefonia & Internet', ?, 'smartphone', ?, 1, -1, ?, ?)
+            ON CONFLICT(slug) DO NOTHING
+        """, ("Entrega de aparelho ou chip", "Escolha os itens e quem recebe cada um.",
+              json.dumps(structure, ensure_ascii=False), ts, ts))
+    conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (marker, now_iso()))

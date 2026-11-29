@@ -252,3 +252,29 @@
 - Rota adicionada: POST /ativos/usuarios/editar. As rotas de baixa, criação de backups e abertura de chamados continuam com os caminhos existentes.
 - Testes: executar .venv/Scripts/python.exe -m unittest discover -s tests -v. A suíte usa banco temporário, incluindo restauração do ZIP e download do anexo pelo aplicativo. No Edge, a seleção de dois ativos criou os dois campos para envio no mesmo chamado.
 - Versionamento: .gitignore preserva dados, anexos, backups e ambiente virtual fora do Git. A configuração de senha fica no ambiente e não deve ser salva nos arquivos do projeto.
+
+### Cadastro rápido no atendimento
+
+- A abertura e a ficha do chamado têm uma guia interna para cadastrar usuário (incluindo novo CR), linha e ativo. A guia reutiliza o cadastro de ativos e usuários e devolve o registro à seleção sem recarregar o formulário do chamado.
+- Rotas: GET e POST de /ativos/novo e /ativos/usuarios aceitam rapido=true. Novas rotas GET e POST de /chamados/cadastro-linha e POST de /chamados/{ticket_id}/contatos.
+- As linhas ficam em app_settings por número normalizado. A linha escolhida é gravada no estado do chamado e sugerida no campo de checklist de linha ativada, quando presente e vazio. O ativo entra em estoque e pode ser vinculado conforme os tipos aceitos pelo modelo.
+- Arquivos alterados: serviços de chamados e configuração, rotas de chamados e ativos, app/static/js/app.js, layout base, formulários de ativos e usuários, telas de abertura e detalhe de chamados e testes de fluxo. Novos templates chamados/quick_dialog.html, quick_line.html e quick_done.html.
+- Validação: dez testes passaram no banco temporário. No Edge, o cadastro real da linha pela guia atualizou o seletor, fechou o painel e preservou o título já digitado.
+
+### Fluxo mais simples para abrir e executar atendimentos
+
+- Chamados: lista organizada por situação, busca por número ou usuário e indicação da etapa atual. A abertura separa os dados principais dos itens, guarda detalhes opcionais em uma seção e oferece cadastros rápidos junto aos respectivos campos.
+- Trocar o tipo ou buscar no estoque atualiza apenas a seleção de itens, mantendo o rascunho. Itens incompatíveis continuam na lista com um aviso de remoção. Caso o envio falhe, a abertura preserva os dados e os itens escolhidos.
+- Na ficha do chamado, a etapa atual e a próxima ação ficam em destaque. Itens, usuário, CR, linha, anexos e histórico têm seções próprias. As ações de estoque atualizam apenas o painel de itens e a pendência correspondente, preservando os campos da etapa.
+- O rascunho é salvo quando uma conclusão encontra pendências. Pausar pela etapa guarda o progresso e deixa a etapa em leitura até Retomar atendimento.
+- Arquivos alterados: templates chamados/index.html, new.html e detail.html, app/static/js/app.js, serviço de ativos, rotas e serviço de chamados, tests/test_fluxos.py e este registro. Nenhuma rota ou tabela adicionada.
+- Validação: 12 testes automatizados passaram. No Edge a 420 px, a troca do tipo e a busca preservaram o rascunho, e adicionar um item preservou a anotação da etapa. A 1280 px, um item incompatível recebeu aviso sem sair da lista.
+
+### Construtor de modelos simplificado
+
+- Em Chamados > Modelos, a criação começa apenas pelo nome e abre um rascunho vazio. Depois de adicionar uma etapa, é possível abrir uma prévia e disponibilizar o modelo em Chamados. Também é possível copiar um modelo para rascunho ou retirar sua disponibilidade.
+- O editor apresenta uma etapa por vez com O que fazer, O que preencher e Ao concluir. Tarefas, perguntas e ações podem ser adicionadas, editadas e removidas no próprio painel. Etapas, tarefas, perguntas e ações podem ser ordenadas arrastando ou usando as setas.
+- As ações guiadas cobrem mudança de situação, entrega, devolução, cópia de resposta e combinação de ações. Registrar entrega pode criar as perguntas obrigatórias Quem recebe? e CR de destino. Perguntas usadas por uma ação ficam protegidas contra remoção acidental.
+- Novas rotas: POST /modelos/{id}/disponibilidade e POST /modelos/{id}/fases/{phase_id}/regras/reordenar. O editor usa as tabelas e rotas de manutenção existentes. A gravação do roteiro verifica se houve outra edição antes de atualizar.
+- Arquivos da etapa: serviço e rotas de modelos, templates modelos_chamado/index.html, editor.html e forms.html, lista de chamados, JavaScript de ordenação e tests/test_fluxos.py.
+- Validação: 13 testes automatizados passaram, incluindo criação do rascunho, montagem, prévia, publicação e entrega feita por um chamado que usa o modelo novo. No Edge, a ordenação, a prévia atualizada e o formulário de entrega foram conferidos nas larguras úteis de 492 e 1256 px.

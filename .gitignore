@@ -1,10 +1,18 @@
+# Ambiente virtual Python e caches
 .venv/
-.serena/
+venv/
 __pycache__/
 *.py[cod]
-.pytest_cache/
-dados/
-*.db
-*.db-shm
-*.db-wal
-.env
+*$py.class
+
+# Banco de dados local e arquivos de uso pessoal (dados locais não vão para o GitHub)
+dados/*.db
+dados/*.db-wal
+dados/*.db-shm
+dados/anexos/*
+dados/backups/*
+!dados/.gitkeep
+
+# Arquivos de sistema
+.DS_Store
+Thumbs.db

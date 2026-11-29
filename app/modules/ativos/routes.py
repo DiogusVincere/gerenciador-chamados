@@ -83,7 +83,7 @@ def ativos_index(
     )
 
 
-def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=None, error: str = ""):
+def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=None, error: str = "", *, compact=False):
     entity_types = config_service.list_entity_types()
     selected = next((item for item in entity_types if item["id"] == type_id), None)
     if selected is None and entity_types:
@@ -101,7 +101,8 @@ def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=N
             hierarchy_nodes=hierarchy_nodes,
             is_edit=False,
             intake=intake,
-            batch=batch and intake["batch_allowed"],
+            batch=batch and not compact and intake["batch_allowed"],
+            compact=compact,
             form_values=form or {},
             err=error or request.query_params.get("err", ""),
         ),
@@ -110,14 +111,14 @@ def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=N
 
 
 @router.get("/novo", response_class=HTMLResponse)
-def novo_asset(request: Request, type_id: Optional[int] = None, lote: bool = False):
-    return _render_intake(request, type_id, lote)
+def novo_asset(request: Request, type_id: Optional[int] = None, lote: bool = False, rapido: bool = False):
+    return _render_intake(request, type_id, lote, compact=rapido)
 
 
 @router.post("/novo")
-async def criar_asset(request: Request):
+async def criar_asset(request: Request, rapido: bool = False):
     form = await request.form()
-    batch = form.get("fixed_batch") == "1"
+    batch = not rapido and form.get("fixed_batch") == "1"
     type_id = None
     try:
         type_id = int(form.get("type_id", ""))
@@ -137,16 +138,23 @@ async def criar_asset(request: Request):
             technician=_base_context(request)["current_technician"],
             batch=batch,
         )
+        if rapido:
+            asset = service.get_asset(asset_ids[0])
+            return templates.TemplateResponse(
+                request, "chamados/quick_done.html", {"result": {
+                    "kind": "asset", "id": asset["id"], "type": asset["type_slug"],
+                    "label": f"{asset['type_name']} - {asset['tag_code']} - {asset['display_name']}",
+                }},
+            )
         if batch:
             return _redirect(f"/ativos?type_id={type_id}", msg=f"Itens cadastrados em estoque: {len(asset_ids)}.")
         return _redirect(f"/ativos/{asset_ids[0]}", msg="Ativo cadastrado em estoque.")
     except ValueError as exc:
-        return _render_intake(request, type_id, batch, form, str(exc))
+        return _render_intake(request, type_id, batch, form, str(exc), compact=rapido)
 
 
-@router.get("/usuarios", response_class=HTMLResponse)
-def usuarios_ativos(request: Request, matricula: str = ""):
-    users = service.list_users()
+def _render_users(request: Request, matricula: str = "", *, compact=False, error="", submitted=None):
+    users = [] if compact else service.list_users()
     user = next((item for item in users if item["registration"] == matricula), None)
     hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
     return templates.TemplateResponse(
@@ -154,13 +162,22 @@ def usuarios_ativos(request: Request, matricula: str = ""):
         "ativos/users.html",
         _base_context(
             request, users=users, user=user, hierarchy_nodes=hierarchy_nodes,
+            compact=compact, submitted=submitted or {}, err=error or request.query_params.get("err", ""),
             links=service.list_user_links(user["holder"], user["previous_holders"]) if user else None,
         ),
+        status_code=422 if error else 200,
     )
+
+
+@router.get("/usuarios", response_class=HTMLResponse)
+def usuarios_ativos(request: Request, matricula: str = "", rapido: bool = False):
+    return _render_users(request, matricula, compact=rapido)
 
 
 @router.post("/usuarios")
 def cadastrar_usuario_ativo(
+    request: Request,
+    rapido: bool = False,
     name: str = Form(...),
     registration: str = Form(...),
     hierarchy_id: Optional[int] = Form(None),
@@ -170,7 +187,17 @@ def cadastrar_usuario_ativo(
     try:
         service.create_user(name, registration, hierarchy_id, cr_code=cr_code, cr_name=cr_name)
     except ValueError as exc:
+        if rapido:
+            return _render_users(request, compact=True, error=str(exc), submitted={
+                "name": name, "registration": registration, "hierarchy_id": hierarchy_id,
+                "cr_code": cr_code, "cr_name": cr_name,
+            })
         return _redirect("/ativos/usuarios", err=str(exc))
+    if rapido:
+        user = next(item for item in service.list_users() if item["registration"] == registration.strip().upper())
+        return templates.TemplateResponse(
+            request, "chamados/quick_done.html", {"result": {"kind": "user", **user}},
+        )
     return _redirect(
         f"/ativos/usuarios?matricula={quote(registration.strip().upper(), safe='')}",
         msg="Usuário cadastrado.",

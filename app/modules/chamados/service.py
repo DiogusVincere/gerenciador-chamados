@@ -1,7 +1,9 @@
 import json
+import re
 from typing import Any, Dict, List, Optional
 
-from app.modules.ativos.service import get_available_asset
+from app.modules.ativos.service import (get_available_asset, get_registered_user, is_phone_asset,
+                                        validate_single_phone_holder)
 from app.database import db_session, now_iso
 from app.modules.chamados.rules_engine import execute_phase_rules, validate_phase_completion
 from app.modules.modelos_chamado import service as modelos_service
@@ -48,6 +50,9 @@ def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, An
     return {
         "expected_asset_roles": structure.get("expected_asset_roles", ["Ativo Principal"]),
         "required_asset_types": structure.get("required_asset_types", []),
+        "allowed_asset_types": structure.get("allowed_asset_types", []),
+        "require_item_recipients": structure.get("require_item_recipients", False),
+        "item_recipients": {},
         "phases": phases_copy,
         "timeline": [
             {
@@ -57,6 +62,53 @@ def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, An
             }
         ],
     }
+
+
+def accepted_asset_types(structure):
+    return structure.get("allowed_asset_types") or structure.get("required_asset_types", [])
+
+
+def _set_item_recipient(conn, state, asset_id: int, registration: str):
+    recipients = state.setdefault("item_recipients", {})
+    key = str(asset_id)
+    if not registration:
+        recipients.pop(key, None)
+        return None
+    recipient = get_registered_user(conn, registration)
+    if not recipient:
+        raise ValueError("Selecione um usuário cadastrado.")
+    validate_single_phone_holder(conn, asset_id, recipient["holder"])
+    if is_phone_asset(conn, asset_id) and any(
+        other != key and assigned == registration and is_phone_asset(conn, int(other))
+        for other, assigned in recipients.items()
+    ):
+        raise ValueError("Essa pessoa já foi escolhida para outro aparelho neste atendimento.")
+    recipients[key] = registration
+    return recipient
+
+
+def set_item_recipient(ticket_id: int, asset_id: int, registration: str, technician: str) -> None:
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = conn.execute("SELECT status, state_json FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
+            raise ValueError("O atendimento está encerrado.")
+        asset = conn.execute("""
+            SELECT a.tag_code FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
+            WHERE ta.ticket_id = ? AND ta.asset_id = ?
+        """, (ticket_id, asset_id)).fetchone()
+        if not asset:
+            raise ValueError("Este item não está no atendimento.")
+        if conn.execute("""
+            SELECT 1 FROM asset_movements WHERE ticket_id = ? AND asset_id = ? AND movement_type = 'Entrega'
+        """, (ticket_id, asset_id)).fetchone():
+            raise ValueError("Este item já foi entregue.")
+        state = json.loads(ticket["state_json"])
+        recipient = _set_item_recipient(conn, state, asset_id, registration)
+        conn.execute("UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+                     (json.dumps(state, ensure_ascii=False), now_iso(), ticket_id))
+        label = recipient["holder"] if recipient else "Sem destinatário"
+        _append_timeline_in_conn(conn, ticket_id, technician, f"Destino do item {asset['tag_code']}: {label}.")
 
 
 def _compute_progress(state: Dict[str, Any]) -> Dict[str, Any]:
@@ -183,12 +235,19 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             """
             SELECT ta.id AS link_id, ta.asset_id, ta.asset_role, ta.notes AS link_notes, ta.created_at AS linked_at,
                    a.tag_code, a.display_name, a.status_key, a.current_holder, a.custom_data,
-                   et.name AS type_name, et.statuses_schema,
-                   h.name AS asset_hierarchy_name
+                   et.name AS type_name, et.slug AS type_slug, et.statuses_schema,
+                   h.name AS asset_hierarchy_name,
+                   delivered.to_holder AS delivered_to, delivered.to_hierarchy_id AS delivered_cr,
+                   delivered.created_at AS delivered_at
             FROM ticket_assets ta
             JOIN assets a ON a.id = ta.asset_id
             JOIN entity_types et ON et.id = a.type_id
             LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+            LEFT JOIN asset_movements delivered ON delivered.id = (
+                SELECT m.id FROM asset_movements m
+                WHERE m.asset_id = a.id AND m.ticket_id = ta.ticket_id AND m.movement_type = 'Entrega'
+                ORDER BY m.id DESC LIMIT 1
+            )
             WHERE ta.ticket_id = ?
             ORDER BY ta.id ASC
             """,
@@ -202,6 +261,9 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             st_obj = next((s for s in statuses if s["key"] == la["status_key"]), None)
             la["status_label"] = st_obj["label"] if st_obj else la["status_key"]
             la["status_color"] = st_obj.get("color", "slate") if st_obj else "slate"
+            registration = st.get("item_recipients", {}).get(str(la["asset_id"]), "")
+            la["recipient_registration"] = registration
+            la["recipient"] = get_registered_user(conn, registration) if registration else None
             linked_assets.append(la)
 
         d["linked_assets"] = linked_assets
@@ -219,6 +281,54 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
 # =====================================================================
 # 2. ABERTURA DE NOVO CHAMADO + VÍNCULO INICIAL DE MÚLTIPLOS ATIVOS
 # =====================================================================
+def list_phone_lines() -> List[str]:
+    with db_session() as conn:
+        return [row["number"] for row in conn.execute("""
+            SELECT json_extract(value_json, '$.number') AS number
+            FROM app_settings WHERE key GLOB 'phone_line:*' ORDER BY number
+        """)]
+
+
+def register_phone_line(number: str) -> str:
+    if not re.fullmatch(r"\+?[0-9().\s-]+", number.strip()):
+        raise ValueError("Informe um número de telefone válido.")
+    digits = re.sub(r"[^0-9]", "", number)
+    if len(digits) in (12, 13) and digits.startswith("55"):
+        digits = digits[2:]
+    if not 8 <= len(digits) <= 15:
+        raise ValueError("Informe o número da linha, com DDD quando aplicável.")
+    with db_session() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+            (f"phone_line:{digits}", json.dumps({"number": digits}), now_iso()),
+        )
+    return digits
+
+
+def _apply_registered_line(conn, state, number: str) -> None:
+    if number and not conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (f"phone_line:{number}",)).fetchone():
+        raise ValueError("Selecione uma linha cadastrada.")
+    state["line_number"] = number
+
+
+def update_ticket_contacts(ticket_id: int, requester_name: str, hierarchy_id: Optional[int],
+                           line_number: str, technician: str) -> None:
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
+            raise ValueError("Escolha um atendimento aberto.")
+        state = json.loads(ticket["state_json"])
+        _apply_registered_line(conn, state, line_number)
+        recipient = requester_name or ticket["requester_name"]
+        location = hierarchy_id if hierarchy_id is not None else ticket["hierarchy_id"]
+        now = now_iso()
+        conn.execute("""
+            UPDATE tickets SET requester_name = ?, hierarchy_id = ?, state_json = ?, updated_at = ? WHERE id = ?
+        """, (recipient, location, json.dumps(state, ensure_ascii=False), now, ticket_id))
+        _append_timeline_in_conn(conn, ticket_id, technician, "Usuário ou linha do atendimento atualizados.")
+
+
 def create_ticket(
     template_id: int,
     external_ref: str,
@@ -228,6 +338,7 @@ def create_ticket(
     notes: str,
     technician: str,
     initial_assets: Optional[List[Dict[str, Any]]] = None,
+    line_number: str = "",
 ) -> int:
     tpl = modelos_service.get_ticket_template(template_id)
     if not tpl or not tpl["is_active"]:
@@ -238,6 +349,8 @@ def create_ticket(
 
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if line_number:
+            _apply_registered_line(conn, initial_state, line_number)
         cur = conn.execute(
             """
             INSERT INTO tickets
@@ -267,13 +380,18 @@ def create_ticket(
             if aid in seen:
                 continue
             seen.add(aid)
-            if not get_available_asset(conn, aid, type_slugs=initial_state["required_asset_types"]):
+            if not get_available_asset(conn, aid, type_slugs=accepted_asset_types(initial_state)):
                 raise ValueError("Um dos ativos selecionados não está disponível em estoque.")
             conn.execute(
                 """INSERT INTO ticket_assets (ticket_id, asset_id, asset_role, notes, created_at)
                    VALUES (?, ?, ?, '', ?)""",
                 (ticket_id, aid, item.get("asset_role", "").strip() or "Principal", ts),
             )
+            if item.get("recipient_registration"):
+                _set_item_recipient(conn, initial_state, aid, item["recipient_registration"])
+        if initial_state["item_recipients"]:
+            conn.execute("UPDATE tickets SET state_json = ? WHERE id = ?",
+                         (json.dumps(initial_state, ensure_ascii=False), ticket_id))
 
         return ticket_id
 
@@ -286,6 +404,7 @@ def link_asset_to_ticket(
     asset_id: int,
     asset_role: str,
     technician: str,
+    recipient_registration: str = "",
 ) -> None:
     ts = now_iso()
     with db_session() as conn:
@@ -294,7 +413,7 @@ def link_asset_to_ticket(
         if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
             raise ValueError("Só é possível vincular ativos a chamados abertos.")
         state = json.loads(ticket["state_json"])
-        asset = get_available_asset(conn, asset_id, type_slugs=state.get("required_asset_types", []))
+        asset = get_available_asset(conn, asset_id, type_slugs=accepted_asset_types(state))
         if not asset:
             raise ValueError("Esse ativo não está disponível em estoque para vínculo.")
 
@@ -306,23 +425,37 @@ def link_asset_to_ticket(
             (ticket_id, asset_id, asset_role.strip() or "Principal", ts),
         )
 
+        recipient = _set_item_recipient(conn, state, asset_id, recipient_registration)
+        if recipient:
+            conn.execute("UPDATE tickets SET state_json = ? WHERE id = ?",
+                         (json.dumps(state, ensure_ascii=False), ticket_id))
+
         _append_timeline_in_conn(
             conn,
             ticket_id,
             technician,
-            f"Ativo vinculado [{asset['tag_code']} - {asset['display_name']}] com papel '{asset_role}'.",
+            f"Item adicionado: {asset['display_name']} ({asset['tag_code']})."
+            + (f" Destinatário: {recipient['holder']}." if recipient else ""),
         )
 
 
 def unlink_asset_from_ticket(ticket_id: int, asset_id: int, technician: str) -> None:
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        ticket = conn.execute("SELECT status FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        ticket = conn.execute("SELECT status, state_json FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
         if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
             raise ValueError("Só é possível desvincular ativos de chamados abertos.")
+        if conn.execute("""
+            SELECT 1 FROM asset_movements WHERE ticket_id = ? AND asset_id = ? AND movement_type = 'Entrega'
+        """, (ticket_id, asset_id)).fetchone():
+            raise ValueError("Este item já foi entregue e faz parte do histórico do chamado.")
         asset = conn.execute("SELECT tag_code, display_name FROM assets WHERE id = ?", (asset_id,)).fetchone()
         removed = conn.execute("DELETE FROM ticket_assets WHERE ticket_id = ? AND asset_id = ?", (ticket_id, asset_id))
         if asset and removed.rowcount:
+            state = json.loads(ticket["state_json"])
+            if state.get("item_recipients", {}).pop(str(asset_id), None):
+                conn.execute("UPDATE tickets SET state_json = ? WHERE id = ?",
+                             (json.dumps(state, ensure_ascii=False), ticket_id))
             _append_timeline_in_conn(
                 conn,
                 ticket_id,
@@ -340,6 +473,8 @@ def _editable_phase(conn, ticket_id: int, phase_index: int):
     ).fetchone()
     if not row or row["status"] not in ("em_andamento", "pausado"):
         raise ValueError("O chamado não está aberto.")
+    if row["status"] == "pausado":
+        raise ValueError("Retome o atendimento para continuar.")
     state = json.loads(row["state_json"])
     phases = state.get("phases", [])
     if not 0 <= phase_index < len(phases) or row["current_phase_index"] != phase_index:
@@ -381,6 +516,7 @@ def save_phase_progress(
     field_values: Dict[str, Any],
     phase_notes: str,
     technician: str,
+    pause: bool = False,
 ) -> None:
     """Salva o estado das tarefas, campos preenchidos e observações da fase sem avançar ainda."""
     ts = now_iso()
@@ -402,10 +538,25 @@ def save_phase_progress(
         ph["field_values"] = field_values
         ph["phase_notes"] = phase_notes.strip()
 
+        if pause:
+            state.setdefault("timeline", []).insert(0, {
+                "timestamp": ts, "actor": technician, "message": "Atendimento pausado.",
+            })
         conn.execute(
-            "UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(state, ensure_ascii=False), ts, ticket_id),
+            "UPDATE tickets SET state_json = ?, updated_at = ?, status = ? WHERE id = ?",
+            (json.dumps(state, ensure_ascii=False), ts, "pausado" if pause else "em_andamento", ticket_id),
         )
+
+
+def save_phase_details(ticket_id: int, phase_index: int, values, notes: str) -> None:
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state, phase = _editable_phase(conn, ticket_id, phase_index)
+        phase["field_values"] = {field["key"]: values[field["key"]] for field in phase["fields"]
+                                 if field["key"] in values}
+        phase["phase_notes"] = notes.strip()
+        conn.execute("UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+                     (json.dumps(state, ensure_ascii=False), now_iso(), ticket_id))
 
 
 def complete_phase_and_advance(
@@ -437,6 +588,8 @@ def complete_phase_and_advance(
             return {"ok": False, "errors": ["Esta fase não é a fase atual do chamado."], "rule_logs": []}
         if str(row["status"]) in ("concluido", "cancelado"):
             return {"ok": False, "errors": ["O chamado já está encerrado."], "rule_logs": []}
+        if row["status"] == "pausado":
+            return {"ok": False, "errors": ["Retome o atendimento para continuar."], "rule_logs": []}
         for prior in phases[:phase_index]:
             if prior.get("status") != "concluida":
                 return {"ok": False, "errors": ["Conclua as fases anteriores antes desta fase."], "rule_logs": []}
@@ -459,21 +612,38 @@ def complete_phase_and_advance(
         ph["field_values"] = field_values
         ph["phase_notes"] = phase_notes.strip()
 
+        conn.execute(
+            "UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(state, ensure_ascii=False), ts, ticket_id),
+        )
+
         # 1. Validação da Regra C (Trava de avanço de fase)
         validation_errors = validate_phase_completion(ph)
         if validation_errors:
             return {"ok": False, "errors": validation_errors, "rule_logs": []}
 
         required_types = set(state.get("required_asset_types", []))
-        is_delivery = any(rule.get("movement_type", "").strip().casefold() == "entrega" for rule in ph.get("rules", []))
+        is_delivery = any((rule.get("movement_type") or "").strip().casefold() == "entrega" for rule in ph.get("rules", []))
         if is_delivery or (required_types and phase_index == len(phases) - 1):
             linked_types = {item["slug"] for item in conn.execute("""
                 SELECT et.slug FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
                 JOIN entity_types et ON et.id = a.type_id WHERE ta.ticket_id = ?
             """, (ticket_id,))}
             if not linked_types or not required_types.issubset(linked_types):
+                names = {item["slug"]: item["name"] for item in conn.execute("SELECT slug, name FROM entity_types")}
+                missing = ", ".join(names.get(slug, slug) for slug in sorted(required_types - linked_types))
+                message = f"Vincule os itens que faltam: {missing}." if missing else "Vincule pelo menos um item antes de concluir."
+                return {"ok": False, "errors": [message], "rule_logs": []}
+
+        if is_delivery and state.get("require_item_recipients"):
+            recipients = state.get("item_recipients", {})
+            missing = [item["tag_code"] for item in conn.execute("""
+                SELECT a.id, a.tag_code FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
+                WHERE ta.ticket_id = ?
+            """, (ticket_id,)) if not recipients.get(str(item["id"]))]
+            if missing:
                 return {"ok": False, "errors": [
-                    "Vincule pelo menos um ativo de cada tipo exigido pelo modelo antes de concluir a entrega."
+                    "Informe quem recebe cada item. Falta: " + ", ".join(missing) + "."
                 ], "rule_logs": []}
 
         # 2. Marca a fase como concluída
@@ -482,6 +652,7 @@ def complete_phase_and_advance(
         ph["completed_by"] = technician
 
         # 3. Executa Regras Automáticas A e B nos ativos vinculados
+        conn.execute("SAVEPOINT apply_phase_rules")
         try:
             rule_logs = execute_phase_rules(
                 conn=conn,
@@ -489,10 +660,13 @@ def complete_phase_and_advance(
                 external_ref=row["external_ref"],
                 phase_state=ph,
                 technician=technician,
+                item_recipients=state.get("item_recipients", {}),
             )
         except ValueError as exc:
-            conn.rollback()
+            conn.execute("ROLLBACK TO SAVEPOINT apply_phase_rules")
+            conn.execute("RELEASE SAVEPOINT apply_phase_rules")
             return {"ok": False, "errors": [str(exc)], "rule_logs": []}
+        conn.execute("RELEASE SAVEPOINT apply_phase_rules")
         ph["rules_execution_log"] = rule_logs
 
         timeline = state.setdefault("timeline", [])
@@ -580,7 +754,7 @@ def update_ticket_status_and_notes(
             raise ValueError("Um chamado concluído fica no histórico. Abra um novo atendimento.")
         if row["status"] == "cancelado" and status in ("em_andamento", "pausado"):
             linked = conn.execute("SELECT asset_id FROM ticket_assets WHERE ticket_id = ?", (ticket_id,)).fetchall()
-            if any(not get_available_asset(conn, item["asset_id"], type_slugs=state.get("required_asset_types", []))
+            if any(not get_available_asset(conn, item["asset_id"], type_slugs=accepted_asset_types(state))
                    for item in linked):
                 raise ValueError("Um ativo deste chamado não pode ser reservado novamente. Abra um novo atendimento.")
         if status == "concluido":

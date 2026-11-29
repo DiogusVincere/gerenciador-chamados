@@ -51,6 +51,73 @@ def get_available_asset(conn, asset_id: int, *, type_slugs=()):
     ).fetchone()
 
 
+_PHONE_TYPE = """
+    (et.slug = 'celular-corporativo' OR EXISTS (
+        SELECT 1 FROM json_each(et.fields_schema) WHERE json_extract(value, '$.key') = 'imei_1'
+    ))
+"""
+
+
+def is_phone_asset(conn, asset_id: int) -> bool:
+    return conn.execute(
+        f"""SELECT 1 FROM assets a JOIN entity_types et ON et.id = a.type_id
+            WHERE a.id = ? AND {_PHONE_TYPE}""", (asset_id,),
+    ).fetchone() is not None
+
+
+def get_registered_user(conn, registration: str):
+    row = conn.execute("SELECT value_json FROM app_settings WHERE key = ?",
+                       (f"asset_user:{registration}",)).fetchone()
+    if not row:
+        return None
+    user = json.loads(row["value_json"])
+    user["holder"] = f"{user['name']} ({user['registration']})"
+    return user
+
+
+def validate_single_phone_holder(conn, asset_id: int, holder: str) -> None:
+    if not holder or not is_phone_asset(conn, asset_id):
+        return
+    labels = {holder}
+    user = None
+    if holder.endswith(")") and " (" in holder:
+        registration = holder.rsplit(" (", 1)[1][:-1]
+        user = get_registered_user(conn, registration)
+        if user and holder not in (user["holder"], *user.get("previous_holders", [])):
+            raise ValueError("Selecione o nome correspondente à matrícula cadastrada.")
+    else:
+        matches = conn.execute("""
+            SELECT json_extract(value_json, '$.registration') AS registration
+            FROM app_settings
+            WHERE key GLOB 'asset_user:*' AND json_extract(value_json, '$.name') = ? COLLATE NOCASE
+            LIMIT 2
+        """, (holder,)).fetchall()
+        if len(matches) > 1:
+            raise ValueError("Há usuários com o mesmo nome. Escolha pela matrícula.")
+        if matches:
+            user = get_registered_user(conn, matches[0]["registration"])
+    if user:
+        labels.update([user["holder"], *user.get("previous_holders", [])])
+        homonyms = conn.execute("""
+            SELECT COUNT(*) FROM app_settings
+            WHERE key GLOB 'asset_user:*' AND json_extract(value_json, '$.name') = ? COLLATE NOCASE
+        """, (user["name"],)).fetchone()[0]
+        if homonyms == 1:
+            labels.add(user["name"])
+    placeholders = ", ".join("?" for _ in labels)
+    existing = conn.execute(
+        f"""SELECT a.tag_code FROM assets a JOIN entity_types et ON et.id = a.type_id
+            WHERE a.id <> ? AND {_PHONE_TYPE}
+            AND TRIM(a.current_holder) COLLATE NOCASE IN ({placeholders}) LIMIT 1""",
+        (asset_id, *labels),
+    ).fetchone()
+    if existing:
+        raise ValueError(
+            f"{holder} já está com o aparelho {existing['tag_code']}. "
+            "Registre a devolução do aparelho atual antes de entregar outro."
+        )
+
+
 def list_users() -> List[Dict[str, Any]]:
     with db_session() as conn:
         rows = conn.execute("""
@@ -218,7 +285,7 @@ def list_assets(
         page = min(page, pages)
         rows = conn.execute(
             f"""
-            SELECT a.*, et.name AS type_name, et.fields_schema, et.statuses_schema,
+            SELECT a.*, et.name AS type_name, et.slug AS type_slug, et.fields_schema, et.statuses_schema,
                    CASE WHEN h.code <> '' THEN h.code || ' - ' || h.name ELSE h.name END AS hierarchy_name
             FROM assets a
             JOIN entity_types et ON et.id = a.type_id
@@ -542,6 +609,8 @@ def register_movement(
             raise ValueError("Selecione o usuário que vai receber o ativo.")
         if from_holder and to_holder and from_holder != to_holder:
             raise ValueError("Registre a devolução antes de entregar o ativo a outro usuário.")
+
+        validate_single_phone_holder(conn, asset_id, to_holder)
 
         conn.execute(
             """

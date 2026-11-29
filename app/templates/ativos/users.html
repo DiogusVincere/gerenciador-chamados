@@ -1,26 +1,26 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="max-w-5xl mx-auto space-y-5">
-  <h1 class="text-2xl font-bold text-slate-900">Usuários dos ativos</h1>
+  <h1 class="text-2xl font-bold text-slate-900">{{ 'Novo usuário' if compact else 'Usuários dos ativos' }}</h1>
 
-  <div class="grid gap-5 lg:grid-cols-2">
+  <div class="grid gap-5 {{ 'lg:grid-cols-2' if not compact }}">
     <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 class="mb-4 font-bold">Cadastrar usuário</h2>
-      <form action="/ativos/usuarios" method="post" class="space-y-3">
+      <form action="/ativos/usuarios{% if compact %}?rapido=true{% endif %}" method="post" class="space-y-3">
         <label class="block text-sm font-medium">
           Nome completo
-          <input name="name" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <input name="name" value="{{ submitted.get('name', '') }}" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
         </label>
         <label class="block text-sm font-medium">
           Matrícula
-          <input name="registration" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <input name="registration" value="{{ submitted.get('registration', '') }}" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
         </label>
         <label class="block text-sm font-medium">
           CR existente
           <select name="hierarchy_id" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
             <option value="">Selecione ou informe um novo abaixo</option>
             {% for node in hierarchy_nodes %}
-            <option value="{{ node.id }}">{{ node.full_path }}</option>
+            <option value="{{ node.id }}" {% if submitted.get("hierarchy_id") == node.id %}selected{% endif %}>{{ node.full_path }}</option>
             {% endfor %}
           </select>
         </label>
@@ -29,11 +29,11 @@
           <div class="grid gap-3 sm:grid-cols-[minmax(0,7rem)_1fr]">
             <label class="block text-sm font-medium">
               Código do CR
-              <input name="cr_code" placeholder="0509" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <input name="cr_code" value="{{ submitted.get('cr_code', '') }}" placeholder="0509" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
             </label>
             <label class="block text-sm font-medium">
               Nome do CR
-              <input name="cr_name" placeholder="CEPACOL ARLEGICA" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <input name="cr_name" value="{{ submitted.get('cr_name', '') }}" placeholder="CEPACOL ARLEGICA" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
             </label>
           </div>
         </fieldset>
@@ -41,6 +41,7 @@
       </form>
     </section>
 
+    {% if not compact %}
     <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 class="mb-4 font-bold">Consultar vínculos</h2>
       {% if users %}
@@ -60,6 +61,7 @@
         <p class="text-sm text-slate-600">Cadastre o primeiro usuário para consultar seus vínculos.</p>
       {% endif %}
     </section>
+    {% endif %}
   </div>
 
   {% if user %}

@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Cadastro concluído</title>
+<p>Cadastro concluído.</p>
+<script>
+  window.parent.postMessage({channel: "ticket-quick-registration", result: {{ result | tojson }}}, window.location.origin);
+</script>
+</html>

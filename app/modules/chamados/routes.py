@@ -93,95 +93,111 @@ def chamados_index(
 # =====================================================================
 # 2. INICIAR NOVO ATENDIMENTO (Escolher Layout + Vincular Ativos)
 # =====================================================================
-@router.get("/novo", response_class=HTMLResponse)
-def novo_chamado_form(
-    request: Request,
-    template_id: Optional[int] = None,
-    asset_q: str = "",
-):
-    templates_list = [t for t in modelos_service.list_ticket_templates() if t.get("is_active")]
-    selected_template = None
-    if template_id:
-        selected_template = next((tpl for tpl in templates_list if tpl["id"] == template_id), None)
-    if not selected_template and templates_list:
-        selected_template = templates_list[0]
+@router.get("/cadastro-linha", response_class=HTMLResponse)
+def cadastro_linha(request: Request):
+    return templates.TemplateResponse(request, "chamados/quick_line.html", _base_context(request, compact=True))
 
-    hierarchy_trees = config_service.list_hierarchy_trees()
-    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
 
-    # Lista os ativos recentes/disponíveis para seleção rápida ao abrir o chamado
-    type_slugs = selected_template["structure"]["required_asset_types"] if selected_template else []
-    assets_page = ativos_service.list_assets(
-        per_page=200, search=asset_q, stock_only=True, type_slugs=type_slugs,
-    )
-
+@router.post("/cadastro-linha", response_class=HTMLResponse)
+def cadastrar_linha(request: Request, number: str = Form(...)):
+    try:
+        registered = service.register_phone_line(number)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request, "chamados/quick_line.html",
+            _base_context(request, compact=True, number=number, err=str(exc)), status_code=422,
+        )
     return templates.TemplateResponse(
-        request,
-        "chamados/new.html",
-        _base_context(
-            request,
-            templates_list=templates_list,
-            selected_template=selected_template,
-            hierarchy_nodes=hierarchy_nodes,
-            available_assets=assets_page["items"],
-            asset_q=asset_q,
-            users=ativos_service.list_users(),
-        ),
+        request, "chamados/quick_done.html",
+        {"result": {"kind": "line", "number": registered}},
     )
+
+
+def _targeted_roles(structure):
+    targets = [
+        rule.get("target_asset_role") for phase in structure.get("phases", []) for rule in phase.get("rules", [])
+        if rule.get("target_asset_role") not in (None, "", "ALL")
+    ]
+    return list(dict.fromkeys([*structure.get("expected_asset_roles", []), *targets])) if targets else []
+
+
+def _render_new_ticket(request, template_id, asset_q="", *, submitted=None, draft_assets=None, error=""):
+    templates_list = [t for t in modelos_service.list_ticket_templates() if t["is_active"]]
+    selected = next((item for item in templates_list if item["id"] == template_id), None)
+    selected = selected or (templates_list[0] if templates_list else None)
+    structure = selected["structure"] if selected else {}
+    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    assets = ativos_service.list_assets(
+        per_page=100, search=asset_q, stock_only=True, type_slugs=service.accepted_asset_types(structure),
+    )
+    return templates.TemplateResponse(
+        request, "chamados/new.html",
+        _base_context(
+            request, templates_list=templates_list, selected_template=selected, hierarchy_nodes=hierarchy_nodes,
+            available_assets=assets["items"], asset_q=asset_q, users=ativos_service.list_users(),
+            phone_lines=service.list_phone_lines(), asset_roles=_targeted_roles(structure),
+            submitted=submitted or {}, draft_assets=draft_assets or [], err=error or request.query_params.get("err", ""),
+        ),
+        status_code=422 if error else 200,
+    )
+
+
+@router.get("/novo", response_class=HTMLResponse)
+def novo_chamado_form(request: Request, template_id: Optional[int] = None, asset_q: str = ""):
+    return _render_new_ticket(request, template_id, asset_q)
 
 
 @router.post("/novo")
 async def criar_novo_chamado(request: Request):
     form = await request.form()
-    tech = _get_tech(request)
+    ids, roles = form.getlist("initial_asset_id"), form.getlist("initial_asset_role")
+    recipients = form.getlist("initial_asset_recipient")
+    initial_assets = []
+    for index, value in enumerate(ids):
+        if str(value).isdigit():
+            role = str(roles[index]).strip() if index < len(roles) else ""
+            recipient = str(recipients[index]).strip() if index < len(recipients) else ""
+            initial_assets.append({"asset_id": int(value), "asset_role": role or "Principal",
+                                   "recipient_registration": recipient})
 
+    template_id = None
     try:
         template_id = int(str(form.get("template_id") or "0"))
         external_ref = str(form.get("external_ref") or "").strip()
         if not external_ref:
-            return _redirect("/chamados/novo", err="Informe o número/referência do chamado do outro sistema.")
+            raise ValueError("Informe o número do chamado.")
 
-        title = str(form.get("title") or "").strip()
-        requester_name = str(form.get("requester_name") or "").strip()
         hierarchy_raw = str(form.get("hierarchy_id") or "").strip()
         hierarchy_id = int(hierarchy_raw) if hierarchy_raw.isdigit() else None
+        if hierarchy_id is not None and not any(
+            node["id"] == hierarchy_id for nodes in config_service.list_hierarchy_trees().values() for node in nodes
+        ):
+            raise ValueError("Escolha um CR cadastrado.")
+
         registration = str(form.get("recipient_registration") or "").strip()
+        requester_name = str(form.get("requester_name") or "").strip()
         if registration:
-            recipient = next((user for user in ativos_service.list_users()
-                              if user["registration"] == registration), None)
+            recipient = next((user for user in ativos_service.list_users() if user["registration"] == registration), None)
             if recipient is None:
                 raise ValueError("Selecione um usuário cadastrado.")
             requester_name = recipient["holder"]
-            if hierarchy_id is None:
-                hierarchy_id = recipient["hierarchy_id"]
-        notes = str(form.get("notes") or "").strip()
-
-        # Coleta múltiplos ativos vinculados na abertura (asset_ids[] e asset_roles[])
-        asset_ids = form.getlist("initial_asset_id")
-        asset_roles = form.getlist("initial_asset_role")
-        initial_assets: List[Dict[str, Any]] = []
-        for idx, raw_aid in enumerate(asset_ids):
-            aid_str = str(raw_aid).strip()
-            if aid_str.isdigit():
-                role_str = str(asset_roles[idx]).strip() if idx < len(asset_roles) else "Principal"
-                initial_assets.append({"asset_id": int(aid_str), "asset_role": role_str or "Principal"})
+            hierarchy_id = hierarchy_id if hierarchy_id is not None else recipient["hierarchy_id"]
 
         ticket_id = service.create_ticket(
-            template_id=template_id,
-            external_ref=external_ref,
-            title=title,
-            requester_name=requester_name,
-            hierarchy_id=hierarchy_id,
-            notes=notes,
-            technician=tech,
-            initial_assets=initial_assets,
+            template_id=template_id, external_ref=external_ref, title=str(form.get("title") or "").strip(),
+            requester_name=requester_name, hierarchy_id=hierarchy_id, notes=str(form.get("notes") or "").strip(),
+            technician=_get_tech(request), initial_assets=initial_assets,
+            line_number=str(form.get("line_number") or "").strip(),
         )
-        return _redirect(
-            f"/chamados/{ticket_id}",
-            msg=f"Atendimento #{external_ref} iniciado! Siga o passo a passo da Fase 1 abaixo.",
-        )
-    except Exception as exc:
-        return _redirect("/chamados/novo", err=str(exc))
+    except ValueError as exc:
+        draft = []
+        for item in initial_assets:
+            asset = ativos_service.get_asset(item["asset_id"])
+            if asset:
+                draft.append({"id": str(asset["id"]), "role": item["asset_role"], "type": asset["type_slug"], "recipient": item["recipient_registration"],
+                              "label": f"{asset['type_name']} · {asset['tag_code']} · {asset['display_name']}"})
+        return _render_new_ticket(request, template_id, submitted=form, draft_assets=draft, error=str(exc))
+    return _redirect(f"/chamados/{ticket_id}")
 
 
 # =====================================================================
@@ -193,6 +209,7 @@ def executar_chamado_detail(
     ticket_id: int,
     phase: Optional[int] = None,
     asset_q: str = "",
+    itens: bool = False,
 ):
     ticket = service.get_ticket(ticket_id)
     if not ticket:
@@ -213,25 +230,54 @@ def executar_chamado_detail(
 
     # Busca de ativos para o modal/seletor de vínculo múltiplo
     assets_search = ativos_service.list_assets(
-        per_page=100, search=asset_q, stock_only=True, type_slugs=ticket["state"].get("required_asset_types", []),
+        per_page=100, search=asset_q, stock_only=True, type_slugs=service.accepted_asset_types(ticket["state"]),
     )
     users = ativos_service.list_users()
     holder_fields = set()
+    location_fields = set()
     if current_phase:
+        line_number = ticket["state"].get("line_number")
+        if (line_number and current_phase.get("status") != "concluida"
+                and any(field["key"] == "numero_linha_ativada" for field in current_phase["fields"])):
+            values = current_phase.setdefault("field_values", {})
+            if not values.get("numero_linha_ativada"):
+                values["numero_linha_ativada"] = line_number
         recipient = next((user for user in users if ticket["requester_name"] in [user["holder"], *user["previous_holders"]]), None)
         for rule in current_phase.get("rules", []):
             holder_key = rule.get("set_holder_from_field")
             if holder_key and holder_key != "__CLEAR__":
                 holder_fields.add(holder_key)
+            location_key = rule.get("set_hierarchy_from_field")
+            if location_key:
+                location_fields.add(location_key)
         if recipient and current_phase.get("status") != "concluida":
             values = current_phase.setdefault("field_values", {})
             for key in holder_fields:
                 if not values.get(key) or values[key] in recipient["previous_holders"]:
                     values[key] = recipient["holder"]
-            for rule in current_phase.get("rules", []):
-                hierarchy_key = rule.get("set_hierarchy_from_field")
-                if hierarchy_key and ticket["hierarchy_id"]:
-                    values.setdefault(hierarchy_key, ticket["hierarchy_id"])
+            for key in location_fields:
+                if not values.get(key) and ticket["hierarchy_id"]:
+                    values[key] = ticket["hierarchy_id"]
+
+    can_edit = ticket["status"] in ("em_andamento", "pausado")
+    editable_phase = bool(ticket["status"] == "em_andamento" and current_phase and active_phase_idx == view_phase_idx
+                          and current_phase["status"] != "concluida")
+    required_types = set(ticket["state"].get("required_asset_types", []))
+    linked_types = {item["type_slug"] for item in ticket["linked_assets"]}
+    is_delivery = bool(current_phase and any(
+        (rule.get("movement_type") or "").casefold() == "entrega" for rule in current_phase["rules"]
+    ))
+    missing = []
+    if editable_phase and (is_delivery or required_types):
+        if required_types:
+            types = config_service.list_entity_types()
+            names = {item["slug"]: item["name"] for item in types}
+            missing = [names.get(slug, "Tipo exigido pelo atendimento") for slug in sorted(required_types - linked_types)]
+        elif is_delivery and not linked_types:
+            missing = ["Pelo menos um item"]
+
+    missing_recipients = (editable_phase and is_delivery and ticket["state"].get("require_item_recipients")
+                          and any(not asset["recipient"] for asset in ticket["linked_assets"]))
 
     return templates.TemplateResponse(
         request,
@@ -242,11 +288,20 @@ def executar_chamado_detail(
             phases=phases,
             view_phase_idx=view_phase_idx,
             current_phase=current_phase,
+            active_phase_idx=active_phase_idx,
+            editable_phase=editable_phase,
+            can_edit=can_edit,
+            missing_assets=missing,
+            missing_recipients=missing_recipients,
+            asset_roles=_targeted_roles(ticket["state"]),
+            items_open=itens or bool(asset_q),
             hierarchy_nodes=hierarchy_nodes,
             hierarchy_by_id=hierarchy_by_id,
             available_assets=assets_search["items"],
             users=users,
+            phone_lines=service.list_phone_lines(),
             holder_fields=holder_fields,
+            location_fields=location_fields,
             asset_q=asset_q,
         ),
     )
@@ -255,12 +310,53 @@ def executar_chamado_detail(
 # =====================================================================
 # 4. VÍNCULO MÚLTIPLO DE ATIVOS DURANTE O ATENDIMENTO
 # =====================================================================
+@router.post("/{ticket_id}/contatos")
+def atualizar_contatos(request: Request, ticket_id: int, recipient_registration: str = Form(""),
+                       line_number: str = Form("")):
+    recipient = next((user for user in ativos_service.list_users()
+                      if user["registration"] == recipient_registration), None)
+    if recipient_registration and not recipient:
+        return JSONResponse({"error": "Selecione um usuário cadastrado."}, status_code=422)
+    try:
+        service.update_ticket_contacts(
+            ticket_id, recipient["holder"] if recipient else "",
+            recipient["hierarchy_id"] if recipient else None, line_number, _get_tech(request),
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+    cr_label = " - ".join(str(value) for value in (recipient["cr_code"], recipient["cr_name"]) if value) if recipient else ""
+    return {"message": "Dados do atendimento salvos.", "line": line_number,
+            "user": recipient["holder"] if recipient else None, "cr": cr_label,
+            "cr_id": recipient["hierarchy_id"] if recipient else None,
+            "followup": _render_followup(request, ticket_id).body.decode("utf-8")}
+
+
+def _render_followup(request: Request, ticket_id: int):
+    ticket = service.get_ticket(ticket_id)
+    hierarchy = config_service.list_hierarchy_trees()
+    paths = {node["id"]: node["full_path"] for nodes in hierarchy.values() for node in nodes}
+    return templates.TemplateResponse(request, "chamados/followup.html",
+                                      {"ticket": ticket, "hierarchy_by_id": paths})
+
+
+@router.post("/{ticket_id}/ativos/{asset_id}/destinatario")
+def vincular_destinatario(request: Request, ticket_id: int, asset_id: int,
+                         recipient_registration: str = Form(""), phase_idx: int = Form(0)):
+    url = f"/chamados/{ticket_id}?phase={phase_idx}&itens=true"
+    try:
+        service.set_item_recipient(ticket_id, asset_id, recipient_registration.strip(), _get_tech(request))
+    except ValueError as exc:
+        return _redirect(url, err=str(exc))
+    return _redirect(url, msg="Destinatário salvo.")
+
+
 @router.post("/{ticket_id}/ativos/vincular")
 def vincular_ativo_chamado(
     request: Request,
     ticket_id: int,
     asset_id: int = Form(...),
     asset_role: str = Form("Principal"),
+    recipient_registration: str = Form(""),
     phase_idx: int = Form(0),
 ):
     tech = _get_tech(request)
@@ -270,10 +366,11 @@ def vincular_ativo_chamado(
             asset_id=asset_id,
             asset_role=asset_role,
             technician=tech,
+            recipient_registration=recipient_registration.strip(),
         )
-        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", msg=f"Ativo vinculado como '{asset_role}'!")
+        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}&itens=true", msg="Item adicionado ao atendimento.")
     except Exception as exc:
-        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", err=str(exc))
+        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}&itens=true", err=str(exc))
 
 
 @router.post("/{ticket_id}/ativos/{asset_id}/desvincular")
@@ -287,8 +384,8 @@ def desvincular_ativo_chamado(
     try:
         service.unlink_asset_from_ticket(ticket_id=ticket_id, asset_id=asset_id, technician=tech)
     except ValueError as exc:
-        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", err=str(exc))
-    return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", msg="Ativo desvinculado do chamado.")
+        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}&itens=true", err=str(exc))
+    return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}&itens=true", msg="Item retirado do atendimento.")
 
 
 # =====================================================================
@@ -337,7 +434,16 @@ async def processar_fase_chamado(
             fkey = k[len("field__") :]
             field_values[fkey] = str(v).strip()
 
-    if action == "save_only":
+    for key in form.getlist("boolean_field"):
+        field_values.setdefault(str(key), "Não")
+    if action == "save_inline":
+        try:
+            service.save_phase_details(ticket_id, phase_idx, field_values, phase_notes)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        return _render_followup(request, ticket_id)
+
+    if action in ("save_only", "pause"):
         try:
             service.save_phase_progress(
                 ticket_id=ticket_id,
@@ -346,10 +452,12 @@ async def processar_fase_chamado(
                 field_values=field_values,
                 phase_notes=phase_notes,
                 technician=tech,
+                pause=action == "pause",
             )
         except ValueError as exc:
             return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", err=str(exc))
-        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", msg="Progresso e anotações da fase salvos!")
+        message = "Atendimento pausado. Seu progresso foi salvo." if action == "pause" else "Progresso salvo."
+        return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", msg=message)
 
     # Caso contrário: Concluir Fase e Avançar (Valida Regra C e dispara Regras A e B)
     outcome = service.complete_phase_and_advance(
@@ -362,19 +470,13 @@ async def processar_fase_chamado(
     )
 
     if not outcome["ok"]:
-        err_msg = "Trava de Fase (Regra C): " + " | ".join(outcome["errors"])
+        err_msg = " ".join(outcome["errors"])
         return _redirect(f"/chamados/{ticket_id}?phase={phase_idx}", err=err_msg)
 
     next_idx = outcome["next_phase_index"]
-    rules_summary = f" ({len(outcome['rule_logs'])} atualização(ões) automática(s) nos ativos!)" if outcome["rule_logs"] else ""
-    if outcome["ticket_completed"]:
-        return _redirect(
-            f"/chamados/{ticket_id}?phase={next_idx}",
-            msg=f"Parabéns! Todas as fases foram concluídas e o chamado foi encerrado.{rules_summary}",
-        )
     return _redirect(
         f"/chamados/{ticket_id}?phase={next_idx}",
-        msg=f"Fase concluída com sucesso! Avançando para a próxima fase.{rules_summary}",
+        msg="Atendimento concluído." if outcome["ticket_completed"] else "Etapa concluída.",
     )
 
 

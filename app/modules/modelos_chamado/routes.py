@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -51,6 +51,20 @@ def _redirect(url: str, msg: str = "", err: str = "") -> RedirectResponse:
 # =====================================================================
 # 1. LISTAGEM DE MODELOS / LAYOUTS DE CHAMADO
 # =====================================================================
+def _editor_url(template_id: int, phase_id: Optional[str] = None, panel: str = "") -> str:
+    values = {key: value for key, value in {"phase_id": phase_id, "painel": panel}.items() if value}
+    return f"/modelos/{template_id}" + (f"?{urlencode(values)}" if values else "")
+
+
+def _reorder_response(perform, ordered_keys, *context):
+    try:
+        if ordered_keys:
+            perform(*context, ordered_keys)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=409)
+    return JSONResponse({"ok": True})
+
+
 @router.get("", response_class=HTMLResponse)
 def listar_modelos(request: Request):
     items = service.list_ticket_templates()
@@ -67,27 +81,35 @@ def criar_modelo(
     category: str = Form("Telefonia & Internet"),
     description: str = Form(""),
     icon: str = Form("smartphone"),
-    expected_roles_raw: str = Form("Aparelho Celular, Chip SIM"),
+    expected_roles_raw: str = Form(""),
+    draft: bool = Form(False),
 ):
-    new_id = service.create_ticket_template(
-        name=name,
-        category=category,
-        description=description,
-        icon=icon,
-        expected_roles_raw=expected_roles_raw,
-    )
-    return _redirect(
-        f"/modelos/{new_id}",
-        msg=f"Layout '{name}' criado! Configure abaixo as fases, tarefas, dicas e regras automáticas.",
-    )
+    try:
+        new_id = service.create_ticket_template(
+            name=name, category=category, description=description, icon=icon,
+            expected_roles_raw=expected_roles_raw, draft=draft,
+        )
+    except ValueError as exc:
+        return _redirect("/modelos", err=str(exc))
+    return _redirect(_editor_url(new_id), msg="Modelo criado.")
 
 
 @router.post("/{template_id}/duplicar")
-def duplicar_modelo(template_id: int):
-    new_id = service.duplicate_ticket_template(template_id)
+def duplicar_modelo(template_id: int, draft: bool = Form(False)):
+    new_id = service.duplicate_ticket_template(template_id, draft=draft)
     if not new_id:
-        return _redirect("/modelos", err="Modelo não encontrado para duplicar.")
-    return _redirect(f"/modelos/{new_id}", msg="Layout duplicado com sucesso! Você já está editando a cópia.")
+        return _redirect("/modelos", err="Modelo não encontrado.")
+    return _redirect(_editor_url(new_id), msg="Cópia criada.")
+
+
+@router.post("/{template_id}/disponibilidade")
+def disponibilizar_modelo(template_id: int, ativo: bool = Form(...), phase_id: Optional[str] = Form(None)):
+    target = _editor_url(template_id, phase_id)
+    try:
+        service.set_template_active(template_id, ativo)
+    except ValueError as exc:
+        return _redirect(target, err=str(exc))
+    return _redirect(target, msg="Modelo disponível em Chamados." if ativo else "Modelo retirado da lista de Chamados.")
 
 
 @router.post("/{template_id}/excluir")
@@ -111,6 +133,7 @@ def editar_modelo_construtor(
     request: Request,
     template_id: int,
     phase_id: Optional[str] = None,
+    painel: str = "",
 ):
     tpl = service.get_ticket_template(template_id)
     if not tpl:
@@ -138,6 +161,14 @@ def editar_modelo_construtor(
             if cf["key"] not in all_custom_fields_map:
                 all_custom_fields_map[cf["key"]] = f"{cf['label']} ({et['name']})"
 
+    required_types = tpl["structure"]["required_asset_types"]
+    eligible = [item for item in entity_types if not required_types or item["slug"] in required_types]
+    defaults = {next((status["key"] for status in item["statuses"] if status.get("is_default")), "")
+                for item in eligible}
+    stock_status = next(iter(defaults)) if len(defaults) == 1 else ""
+
+    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+
     return templates.TemplateResponse(
         request,
         "modelos_chamado/editor.html",
@@ -149,6 +180,11 @@ def editar_modelo_construtor(
             entity_types=entity_types,
             all_statuses=all_statuses_map,
             all_custom_fields=all_custom_fields_map,
+            field_types=service.FIELD_TYPES,
+            movement_types=service.MOVEMENT_TYPES,
+            stock_status=stock_status,
+            hierarchy_nodes=hierarchy_nodes,
+            open_panel=painel,
         ),
     )
 
@@ -162,6 +198,7 @@ def salvar_metadados_modelo(
     icon: str = Form("smartphone"),
     expected_roles_raw: str = Form("Aparelho Celular, Chip SIM"),
     is_active: Optional[str] = Form(None),
+    phase_id: Optional[str] = Form(None),
     required_asset_types: List[str] = Form([]),
 ):
     try:
@@ -176,8 +213,8 @@ def salvar_metadados_modelo(
             required_asset_types=required_asset_types,
         )
     except ValueError as exc:
-        return _redirect(f"/modelos/{template_id}", err=str(exc))
-    return _redirect(f"/modelos/{template_id}", msg="Informações gerais e papéis de ativos do layout atualizados.")
+        return _redirect(_editor_url(template_id, phase_id, "opcoes"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id), msg="Configurações salvas.")
 
 
 # =====================================================================
@@ -191,28 +228,31 @@ def salvar_fase(
     help_text: str = Form(""),
     phase_id: Optional[str] = Form(None),
 ):
-    saved_id = service.save_phase(
-        template_id=template_id,
-        title=title,
-        description=description,
-        help_text=help_text,
-        phase_id=phase_id or None,
-    )
-    acao = "atualizada" if phase_id else "adicionada"
-    return _redirect(f"/modelos/{template_id}?phase_id={saved_id}", msg=f"Fase '{title}' {acao} com sucesso.")
+    try:
+        saved_id = service.save_phase(
+            template_id=template_id,
+            title=title,
+            description=description,
+            help_text=help_text,
+            phase_id=phase_id or None,
+        )
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "etapa"), err=str(exc))
+    return _redirect(_editor_url(template_id, saved_id, "tarefas" if not phase_id else ""), msg="Etapa salva.")
 
 
 @router.post("/{template_id}/fases/{phase_id}/excluir")
 def excluir_fase(template_id: int, phase_id: str):
-    service.delete_phase(template_id, phase_id)
-    return _redirect(f"/modelos/{template_id}", msg="Fase removida do layout.")
+    try:
+        service.delete_phase(template_id, phase_id)
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "etapa"), err=str(exc))
+    return _redirect(_editor_url(template_id), msg="Etapa removida.")
 
 
 @router.post("/{template_id}/fases/reordenar")
 def reordenar_fases(template_id: int, payload: ReorderPayload):
-    if payload.ordered_keys:
-        service.reorder_phases(template_id, payload.ordered_keys)
-    return JSONResponse({"ok": True})
+    return _reorder_response(service.reorder_phases, payload.ordered_keys, template_id)
 
 
 # =====================================================================
@@ -227,29 +267,32 @@ def salvar_tarefa_fase(
     tip: str = Form(""),
     task_id: Optional[str] = Form(None),
 ):
-    service.save_task_in_phase(
-        template_id=template_id,
-        phase_id=phase_id,
-        label=label,
-        required=bool(required),
-        tip=tip,
-        task_id=task_id or None,
-    )
-    acao = "atualizada" if task_id else "adicionada"
-    return _redirect(f"/modelos/{template_id}?phase_id={phase_id}", msg=f"Tarefa {acao} no checklist da fase.")
+    try:
+        service.save_task_in_phase(
+            template_id=template_id,
+            phase_id=phase_id,
+            label=label,
+            required=bool(required),
+            tip=tip,
+            task_id=task_id or None,
+        )
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "tarefas"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id, "tarefas"), msg="Tarefa salva.")
 
 
 @router.post("/{template_id}/fases/{phase_id}/tarefas/{task_id}/excluir")
 def excluir_tarefa_fase(template_id: int, phase_id: str, task_id: str):
-    service.delete_task_from_phase(template_id, phase_id, task_id)
-    return _redirect(f"/modelos/{template_id}?phase_id={phase_id}", msg="Tarefa removida da fase.")
+    try:
+        service.delete_task_from_phase(template_id, phase_id, task_id)
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "tarefas"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id, "tarefas"), msg="Tarefa removida.")
 
 
 @router.post("/{template_id}/fases/{phase_id}/tarefas/reordenar")
 def reordenar_tarefas_fase(template_id: int, phase_id: str, payload: ReorderPayload):
-    if payload.ordered_keys:
-        service.reorder_tasks_in_phase(template_id, phase_id, payload.ordered_keys)
-    return JSONResponse({"ok": True})
+    return _reorder_response(service.reorder_tasks_in_phase, payload.ordered_keys, template_id, phase_id)
 
 
 # =====================================================================
@@ -266,31 +309,34 @@ def salvar_campo_fase(
     placeholder: str = Form(""),
     existing_key: Optional[str] = Form(None),
 ):
-    service.save_field_in_phase(
-        template_id=template_id,
-        phase_id=phase_id,
-        label=label,
-        field_type=field_type,
-        required=bool(required),
-        options_raw=options_raw,
-        placeholder=placeholder,
-        existing_key=existing_key or None,
-    )
-    acao = "atualizado" if existing_key else "adicionado"
-    return _redirect(f"/modelos/{template_id}?phase_id={phase_id}", msg=f"Campo da fase '{label}' {acao}.")
+    try:
+        service.save_field_in_phase(
+            template_id=template_id,
+            phase_id=phase_id,
+            label=label,
+            field_type=field_type,
+            required=bool(required),
+            options_raw=options_raw,
+            placeholder=placeholder,
+            existing_key=existing_key or None,
+        )
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "campos"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id, "campos"), msg="Pergunta salva.")
 
 
 @router.post("/{template_id}/fases/{phase_id}/campos/{field_key}/excluir")
 def excluir_campo_fase(template_id: int, phase_id: str, field_key: str):
-    service.delete_field_from_phase(template_id, phase_id, field_key)
-    return _redirect(f"/modelos/{template_id}?phase_id={phase_id}", msg="Campo removido da fase.")
+    try:
+        service.delete_field_from_phase(template_id, phase_id, field_key)
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "campos"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id, "campos"), msg="Pergunta removida.")
 
 
 @router.post("/{template_id}/fases/{phase_id}/campos/reordenar")
 def reordenar_campos_fase(template_id: int, phase_id: str, payload: ReorderPayload):
-    if payload.ordered_keys:
-        service.reorder_fields_in_phase(template_id, phase_id, payload.ordered_keys)
-    return JSONResponse({"ok": True})
+    return _reorder_response(service.reorder_fields_in_phase, payload.ordered_keys, template_id, phase_id)
 
 
 # =====================================================================
@@ -310,28 +356,38 @@ def salvar_regra_fase(
     copy_field_to_custom_key: str = Form(""),
     copy_from_phase_field: str = Form(""),
     rule_id: Optional[str] = Form(None),
+    preset: str = Form("custom"),
 ):
-    service.save_rule_in_phase(
-        template_id=template_id,
-        phase_id=phase_id,
-        target_asset_role=target_asset_role,
-        set_status=set_status,
-        set_holder_from_field=set_holder_from_field,
-        clear_holder=bool(clear_holder),
-        set_hierarchy_from_field=set_hierarchy_from_field,
-        movement_type=movement_type,
-        movement_note=movement_note,
-        copy_field_to_custom_key=copy_field_to_custom_key,
-        copy_from_phase_field=copy_from_phase_field,
-        rule_id=rule_id or None,
-    )
-    return _redirect(
-        f"/modelos/{template_id}?phase_id={phase_id}",
-        msg="Regra automática salva nesta fase!",
-    )
+    try:
+        service.save_rule_in_phase(
+            template_id=template_id,
+            phase_id=phase_id,
+            target_asset_role=target_asset_role,
+            set_status=set_status,
+            set_holder_from_field=set_holder_from_field,
+            clear_holder=bool(clear_holder),
+            set_hierarchy_from_field=set_hierarchy_from_field,
+            movement_type=movement_type,
+            movement_note=movement_note,
+            copy_field_to_custom_key=copy_field_to_custom_key,
+            copy_from_phase_field=copy_from_phase_field,
+            rule_id=rule_id or None,
+            preset=preset,
+        )
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "acoes"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id, "acoes"), msg="Ação salva.")
 
 
 @router.post("/{template_id}/fases/{phase_id}/regras/{rule_id}/excluir")
 def excluir_regra_fase(template_id: int, phase_id: str, rule_id: str):
-    service.delete_rule_from_phase(template_id, phase_id, rule_id)
-    return _redirect(f"/modelos/{template_id}?phase_id={phase_id}", msg="Regra automática removida da fase.")
+    try:
+        service.delete_rule_from_phase(template_id, phase_id, rule_id)
+    except ValueError as exc:
+        return _redirect(_editor_url(template_id, phase_id, "acoes"), err=str(exc))
+    return _redirect(_editor_url(template_id, phase_id, "acoes"), msg="Ação removida.")
+
+
+@router.post("/{template_id}/fases/{phase_id}/regras/reordenar")
+def reordenar_regras_fase(template_id: int, phase_id: str, payload: ReorderPayload):
+    return _reorder_response(service.reorder_rules_in_phase, payload.ordered_keys, template_id, phase_id)

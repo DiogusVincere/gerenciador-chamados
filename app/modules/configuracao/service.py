@@ -21,7 +21,7 @@ def slugify(text: str) -> str:
 # =====================================================================
 def get_all_settings() -> Dict[str, Any]:
     with db_session() as conn:
-        rows = conn.execute("SELECT key, value_json FROM app_settings WHERE key NOT GLOB 'asset_user:*'").fetchall()
+        rows = conn.execute("SELECT key, value_json FROM app_settings WHERE key NOT GLOB 'asset_user:*' AND key NOT GLOB 'phone_line:*'").fetchall()
         result: Dict[str, Any] = {}
         for r in rows:
             try:

@@ -1,8 +1,9 @@
 import json
 import sqlite3
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.database import now_iso
+from app.modules.ativos.service import get_registered_user, validate_single_phone_holder
 
 
 def validate_phase_completion(phase_state: Dict[str, Any]) -> List[str]:
@@ -36,6 +37,7 @@ def execute_phase_rules(
     external_ref: str,
     phase_state: Dict[str, Any],
     technician: str,
+    item_recipients: Optional[Dict[str, str]] = None,
 ) -> List[str]:
     """
     Regras A e B (Automação entre Fase do Chamado e Ativos Vinculados):
@@ -128,8 +130,15 @@ def execute_phase_rules(
             else:
                 new_holder = old_holder
 
+            registration = (item_recipients or {}).get(str(asset_id)) if is_delivery else None
+            recipient = get_registered_user(conn, registration) if registration else None
+            if registration and not recipient:
+                raise ValueError(f"Selecione novamente o destinatário de {asset_row['tag_code']}.")
+            if recipient:
+                new_holder = recipient["holder"]
             if is_delivery and not new_holder:
-                raise ValueError("Selecione o usuário que vai receber os ativos.")
+                raise ValueError(f"Selecione quem recebe o item {asset_row['tag_code']}.")
+            validate_single_phone_holder(conn, asset_id, new_holder)
 
             if old_holder and new_holder and old_holder != new_holder:
                 raise ValueError(
@@ -142,6 +151,9 @@ def execute_phase_rules(
                 new_hierarchy = int(raw_h) if raw_h.isdigit() else old_hierarchy
             else:
                 new_hierarchy = old_hierarchy
+
+            if recipient and recipient.get("hierarchy_id"):
+                new_hierarchy = recipient["hierarchy_id"]
 
             if new_hierarchy and new_hierarchy != old_hierarchy and not conn.execute(
                 "SELECT 1 FROM hierarchy_nodes WHERE id = ?", (new_hierarchy,),

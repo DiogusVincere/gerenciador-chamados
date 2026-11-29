@@ -1,211 +1,54 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="mx-auto max-w-4xl space-y-5">
+  <header>
+    <a href="/chamados" class="text-sm font-semibold text-blue-700 hover:underline">← Chamados</a>
+    <h1 class="mt-1 text-2xl font-bold text-slate-900">Modelos de atendimento</h1>
+  </header>
 
-<div class="space-y-6" x-data="{ modalNovoOpen: false }">
-
-  <!-- Cabeçalho -->
-  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-    <div>
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-        Construtor Modular de Processos
-      </span>
-      <h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
-        Modelos (Layouts) de Chamado
-      </h1>
-      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
-        Monte seus roteiros passo a passo para cada tipo de atendimento (fases, checklist, dicas de como fazer, campos obrigatórios e regras automáticas nos ativos).
-      </p>
+  <form action="/modelos/novo" method="post" class="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <input type="hidden" name="draft" value="true" />
+    <h2 class="font-bold text-slate-900">Criar um modelo</h2>
+    <div class="flex flex-wrap items-end gap-2">
+      <label class="min-w-0 grow text-sm font-semibold">
+        Nome do atendimento
+        <input name="name" required placeholder="Ex.: Entrega de aparelho"
+               class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
+      </label>
+      <button class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Criar modelo</button>
     </div>
+  </form>
 
-    <div class="flex items-center gap-2.5 self-start md:self-center">
-      <button @click="modalNovoOpen = true" type="button"
-              class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition">
-        <span>+ Criar Novo Layout de Chamado</span>
-      </button>
-    </div>
-  </div>
-
-  <!-- Formulário Expansível para Criar Novo Layout -->
-  <div x-show="modalNovoOpen" x-transition
-       class="bg-white rounded-2xl shadow-md border-2 border-blue-500 p-6 space-y-4">
-    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Criar Novo Layout de Chamado</h2>
-      <button @click="modalNovoOpen = false" type="button" class="text-slate-400 hover:text-slate-700 font-bold text-lg">&times;</button>
-    </div>
-
-    <form action="/modelos/novo" method="post" class="space-y-4">
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="sm:col-span-2">
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Layout / Tipo de Atendimento *</label>
-          <input type="text" name="name" required
-                 placeholder="Ex: Entrega de Kit Celular + Chip, Troca de Chip c/ Defeito, Instalação de Modem..."
-                 class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Categoria</label>
-          <input type="text" name="category" value="Telefonia & Internet"
-                 placeholder="Ex: Telefonia Móvel, Links 4G/5G..."
-                 class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none" />
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="sm:col-span-2">
-          <label class="block text-xs font-semibold text-slate-700 mb-1">
-            Quais ativos costumam participar deste chamado? (Papéis separados por vírgula)
-          </label>
-          <input type="text" name="expected_roles_raw" value="Aparelho Celular, Chip SIM"
-                 placeholder="Ex: Aparelho Entregue, Chip SIM, Modem 4G/5G, Aparelho Recolhido"
-                 class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none" />
-          <p class="text-[11px] text-slate-500 mt-1">
-            Isso permite vincular vários ativos ao mesmo chamado e criar regras para todos ou para um papel específico!
+  <section aria-labelledby="model-list-title" class="space-y-3">
+    <h2 id="model-list-title" class="font-bold text-slate-900">Meus modelos</h2>
+    <ul class="space-y-2" data-sortable-url="/modelos/reordenar" data-sortable-mode="ids">
+      {% for model in templates_list %}
+      <li data-sort-item="{{ model.id }}" class="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <span class="drag-handle pt-1 text-slate-400" title="Arraste para mudar a ordem" aria-hidden="true">⠿</span>
+        <div class="min-w-0 grow">
+          <h3 class="break-words font-bold"><a class="hover:text-blue-700" href="/modelos/{{ model.id }}">{{ model.name }}</a></h3>
+          <p class="mt-1 text-sm text-slate-600">
+            {{ 'Disponível em Chamados' if model.is_active else 'Rascunho' }} · {{ model.phases_count }} {{ 'etapa' if model.phases_count == 1 else 'etapas' }}
           </p>
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Ícone Visual</label>
-          <select name="icon" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm bg-white">
-            <option value="smartphone">Celular / Smartphone</option>
-            <option value="sim-card">Chip SIM / Linha</option>
-            <option value="router">Modem / Roteador 4G-5G</option>
-            <option value="wrench">Manutenção / Reparo</option>
-            <option value="clipboard-list">Checklist Geral</option>
-          </select>
-        </div>
-      </div>
-
-      <div>
-        <label class="block text-xs font-semibold text-slate-700 mb-1">Descrição / Quando usar este layout</label>
-        <textarea name="description" rows="2"
-                  placeholder="Explique rapidamente para que serve este roteiro de atendimento..."
-                  class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"></textarea>
-      </div>
-
-      <div class="flex justify-end gap-2 pt-2">
-        <button @click="modalNovoOpen = false" type="button"
-                class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">
-          Cancelar
-        </button>
-        <button type="submit"
-                class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm">
-          Criar e Abrir Construtor de Fases &rarr;
-        </button>
-      </div>
-    </form>
-  </div>
-
-  <!-- Lista de Layouts Existentes (Reordenável com SortableJS) -->
-  <div class="space-y-3">
-    <div class="flex items-center justify-between px-1">
-      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-        {{ templates_list|length }} layout(s) cadastrado(s)
-      </span>
-      <span class="text-xs text-slate-400">Arraste pelo ícone &#9776; para ordenar</span>
-    </div>
-
-    {% if templates_list %}
-      <div class="grid grid-cols-1 gap-4"
-           data-sortable-url="/modelos/reordenar"
-           data-sortable-mode="ids">
-        {% for tpl in templates_list %}
-          <div data-sort-item="{{ tpl.id }}"
-               class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hover:border-blue-400 transition flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-
-            <div class="flex items-start gap-3.5 min-w-0 flex-1">
-              <span class="drag-handle text-slate-400 hover:text-slate-700 px-2 py-1.5 text-xl leading-none rounded-lg bg-slate-50 border border-slate-200"
-                    title="Arraste para reordenar">&#9776;</span>
-
-              <div class="space-y-1.5 min-w-0 flex-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                    {{ tpl.category }}
-                  </span>
-                  {% if not tpl.is_active %}
-                    <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-600">Inativo</span>
-                  {% endif %}
-                  <span class="text-xs text-slate-400">Código: <code>{{ tpl.slug }}</code></span>
-                </div>
-
-                <h2 class="text-lg font-bold text-slate-900">
-                  <a href="/modelos/{{ tpl.id }}" class="hover:text-blue-600 transition">{{ tpl.name }}</a>
-                </h2>
-
-                <p class="text-xs sm:text-sm text-slate-500">
-                  {{ tpl.description or 'Sem descrição.' }}
-                </p>
-
-                <!-- Resumo das Fases e Papéis de Ativo -->
-                <div class="pt-2 flex flex-wrap items-center gap-2 text-xs">
-                  <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
-                    {{ tpl.phases_count }} Fase(s)
-                  </span>
-                  <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200">
-                    {{ tpl.tasks_count }} Tarefa(s) no Checklist
-                  </span>
-                  <span class="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 font-semibold border border-purple-200">
-                    {{ tpl.rules_count }} Regra(s) Automática(s)
-                  </span>
-                  {% if tpl.structure.expected_asset_roles %}
-                    <span class="text-slate-500 ml-1">
-                      Ativos esperados:
-                      {% for role in tpl.structure.expected_asset_roles %}
-                        <strong class="text-slate-700">{{ role }}</strong>{% if not loop.last %}, {% endif %}
-                      {% endfor %}
-                    </span>
-                  {% endif %}
-                </div>
-
-                <!-- Mini Trilha das Fases -->
-                {% if tpl.structure.phases %}
-                  <div class="pt-2 flex flex-wrap items-center gap-1.5">
-                    {% for ph in tpl.structure.phases %}
-                      <a href="/modelos/{{ tpl.id }}?phase_id={{ ph.id }}"
-                         class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-slate-700 font-medium transition">
-                        {{ ph.title }}
-                      </a>
-                      {% if not loop.last %}
-                        <span class="text-slate-300 text-xs">&rarr;</span>
-                      {% endif %}
-                    {% endfor %}
-                  </div>
-                {% endif %}
-              </div>
-            </div>
-
-            <!-- Botões de Ação -->
-            <div class="flex flex-wrap items-center gap-2 self-end lg:self-center shrink-0">
-              <a href="/modelos/{{ tpl.id }}"
-                 class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition">
-                Editar Fases & Regras
-              </a>
-
-              <form action="/modelos/{{ tpl.id }}/duplicar" method="post">
-                <button type="submit"
-                        class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
-                        title="Criar uma cópia idêntica para adaptar">
-                  Duplicar
-                </button>
+          <details class="mt-2">
+            <summary class="cursor-pointer text-xs font-semibold text-slate-600">Mais opções</summary>
+            <div class="mt-2 flex flex-wrap gap-3">
+              <form action="/modelos/{{ model.id }}/duplicar" method="post">
+                <input type="hidden" name="draft" value="true" />
+                <button class="text-sm font-semibold text-blue-700">Criar cópia</button>
               </form>
-
-              <form action="/modelos/{{ tpl.id }}/excluir" method="post"
-                    onsubmit="return confirm('Tem certeza que deseja excluir o layout {{ tpl.name }}?');">
-                <button type="submit"
-                        class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition">
-                  Excluir
-                </button>
+              <form action="/modelos/{{ model.id }}/excluir" method="post" onsubmit="return confirm('Excluir este modelo? Os atendimentos já abertos mantêm seu roteiro.')">
+                <button class="text-sm font-semibold text-rose-700">Excluir modelo</button>
               </form>
             </div>
-
-          </div>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="bg-white rounded-2xl p-10 text-center border border-dashed border-slate-300 space-y-3">
-        <div class="text-base font-bold text-slate-700">Nenhum layout de chamado cadastrado ainda</div>
-        <p class="text-xs text-slate-500">Clique em "+ Criar Novo Layout de Chamado" acima para montar seu primeiro guia passo a passo.</p>
-      </div>
-    {% endif %}
-  </div>
-
+          </details>
+        </div>
+        <a href="/modelos/{{ model.id }}" class="shrink-0 rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Editar</a>
+      </li>
+      {% else %}
+      <li class="text-sm text-slate-600">Os modelos que você criar aparecerão aqui.</li>
+      {% endfor %}
+    </ul>
+  </section>
 </div>
-
 {% endblock %}

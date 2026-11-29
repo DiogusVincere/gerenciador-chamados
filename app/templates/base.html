@@ -20,6 +20,7 @@
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col antialiased" x-data="{ mobileMenuOpen: false }">
   <a href="#conteudo-principal" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-white focus:text-slate-900">Ir para o conteúdo</a>
 
+  {% if not compact %}
   <!-- Barra Superior Responsiva -->
   <header class="app-header bg-slate-900 text-white sticky top-0 z-40">
     <div class="app-header-inner max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
@@ -107,6 +108,7 @@
       <a href="/armazenamento" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'armazenamento' else 'text-slate-200 hover:bg-slate-700' }}">Backup, Exportação & Rede</a>
     </div>
   </header>
+  {% endif %}
 
   <!-- Alertas / Mensagens de Feedback -->
   <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-4">
@@ -116,7 +118,7 @@
           <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
           <span class="font-medium">{{ msg }}</span>
         </div>
-        <a href="{{ request.url.path }}" class="text-emerald-700 hover:text-emerald-950 font-bold text-lg leading-none">&times;</a>
+        {% if not compact %}<a href="{{ request.url.path }}" class="text-emerald-700 hover:text-emerald-950 font-bold text-lg leading-none">&times;</a>{% endif %}
       </div>
     {% endif %}
     {% if err %}
@@ -125,7 +127,7 @@
           <span class="inline-block w-2.5 h-2.5 rounded-full bg-rose-600"></span>
           <span class="font-medium">{{ err }}</span>
         </div>
-        <a href="{{ request.url.path }}" class="text-rose-700 hover:text-rose-950 font-bold text-lg leading-none">&times;</a>
+        {% if not compact %}<a href="{{ request.url.path }}" class="text-rose-700 hover:text-rose-950 font-bold text-lg leading-none">&times;</a>{% endif %}
       </div>
     {% endif %}
   </div>
@@ -138,11 +140,13 @@
   <!-- Container Flutuante de Toasts (Avisos rápidos de Arrastar e Soltar) -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
+  {% if not compact %}
   <!-- Rodapé -->
   <footer class="bg-white border-t border-slate-200 py-3 px-4 text-center text-xs text-slate-500">
     Sistema Local SQLite (Modo WAL) &bull; Técnico ativo: <strong class="text-slate-700">{{ current_technician }}</strong> &bull;
     <a href="/configuracao?tab=geral" class="text-blue-600 hover:underline">Configurar Equipe / Pasta de Dados</a>
   </footer>
+  {% endif %}
 
   <script src="/static/js/app.js"></script>
 </body>

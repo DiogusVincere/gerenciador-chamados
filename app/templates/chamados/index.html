@@ -1,159 +1,65 @@
 {% extends "base.html" %}
 {% block content %}
-
-<div class="space-y-6">
-
-  <!-- Cabeçalho -->
-  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-    <div>
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-        Guia Passo a Passo de Atendimento
-      </span>
-      <h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
-        Meus Chamados (Em Atendimento & Histórico)
-      </h1>
-      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
-        Acompanhe o progresso fase a fase, marque tarefas do checklist e atualize ativos vinculados automaticamente.
-      </p>
+{% set statuses = {'em_andamento': 'Em andamento', 'pausado': 'Pausado', 'concluido': 'Concluído', 'cancelado': 'Cancelado'} %}
+<div class="mx-auto max-w-5xl space-y-4">
+  <header class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-2xl font-bold text-slate-900">Chamados</h1>
+    <div class="flex flex-wrap gap-2">
+      <a href="/modelos" class="rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm font-semibold text-slate-700">Modelos</a>
+      <a href="/chamados/novo" class="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700">+ Novo atendimento</a>
     </div>
+  </header>
 
-    <a href="/chamados/novo"
-       class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm transition self-start md:self-center">
-      <span>+ Iniciar Novo Atendimento</span>
-    </a>
-  </div>
+  <section class="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <nav aria-label="Situação dos chamados" class="flex flex-wrap gap-2">
+      {% for status, label in [('', 'Todos'), ('em_andamento', 'Em andamento'), ('pausado', 'Pausados'), ('concluido', 'Concluídos'), ('cancelado', 'Cancelados')] %}
+      {% set filters = {'q': q, 'status': status, 'template_id': selected_template or ''} | urlencode %}
+      <a href="/chamados?{{ filters }}" {% if status == selected_status %}aria-current="page"{% endif %}
+         class="rounded-lg px-3 py-2 text-sm font-semibold {{ 'bg-blue-100 text-blue-800' if status == selected_status else 'text-slate-700 hover:bg-slate-100' }}">{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <form method="get" action="/chamados" class="flex flex-wrap items-end gap-2">
+      <input type="hidden" name="status" value="{{ selected_status }}" />
+      <label class="grow text-sm font-semibold">Buscar chamado
+        <input type="search" name="q" value="{{ q }}" placeholder="Número, título ou usuário"
+               class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
+      </label>
+      <label class="text-sm font-semibold">Tipo de atendimento
+        <select name="template_id" class="mt-1 block max-w-full rounded-xl border border-slate-300 px-3 py-2">
+          <option value="">Todos os tipos</option>
+          {% for template in templates_list %}
+          <option value="{{ template.id }}" {% if selected_template == template.id %}selected{% endif %}>{{ template.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold">Buscar</button>
+    </form>
+  </section>
 
-  <!-- Filtros e Busca -->
-  <form method="get" action="/chamados"
-        class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
-    <div class="md:col-span-5">
-      <label class="block text-xs font-semibold text-slate-700 mb-1">Buscar Chamado</label>
-      <input type="text" name="q" value="{{ q }}"
-             placeholder="Nº do chamado externo, título, solicitante ou anotações..."
-             class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
-    </div>
-
-    <div class="md:col-span-3">
-      <label class="block text-xs font-semibold text-slate-700 mb-1">Status</label>
-      <select name="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-        <option value="">Todos os Status</option>
-        <option value="em_andamento" {% if selected_status == 'em_andamento' %}selected{% endif %}>Em Andamento</option>
-        <option value="pausado" {% if selected_status == 'pausado' %}selected{% endif %}>Pausado / Aguardando</option>
-        <option value="concluido" {% if selected_status == 'concluido' %}selected{% endif %}>Concluído</option>
-        <option value="cancelado" {% if selected_status == 'cancelado' %}selected{% endif %}>Cancelado</option>
-      </select>
-    </div>
-
-    <div class="md:col-span-3">
-      <label class="block text-xs font-semibold text-slate-700 mb-1">Layout / Modelo</label>
-      <select name="template_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-        <option value="">Todos os Layouts</option>
-        {% for tpl in templates_list %}
-          <option value="{{ tpl.id }}" {% if selected_template == tpl.id %}selected{% endif %}>{{ tpl.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-
-    <div class="md:col-span-1 flex items-end">
-      <button type="submit"
-              class="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold">
-        Filtrar
-      </button>
-    </div>
-  </form>
-
-  <!-- Lista de Chamados -->
-  <div class="space-y-3">
-    <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 px-1">
-      {{ result.total }} chamado(s) encontrado(s)
-    </div>
-
-    {% if result['items'] %}
-      <div class="grid grid-cols-1 gap-4">
-        {% for t in result['items'] %}
-          <div class="bg-white rounded-2xl shadow-sm border {{ 'border-blue-300' if t.status == 'em_andamento' else 'border-slate-200' }} p-5 hover:border-blue-400 transition flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-
-            <div class="space-y-2 flex-1 min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-slate-900 text-amber-300">
-                  #{{ t.external_ref }}
-                </span>
-
-                {% if t.status == 'em_andamento' %}
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">Em Andamento</span>
-                {% elif t.status == 'pausado' %}
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Pausado</span>
-                {% elif t.status == 'concluido' %}
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">Concluído</span>
-                {% else %}
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800">Cancelado</span>
-                {% endif %}
-
-                <span class="text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                  Layout: {{ t.template_name_snapshot }}
-                </span>
-                <span class="text-xs text-slate-400">
-                  Técnico: <strong class="text-slate-600">{{ t.technician }}</strong>
-                </span>
-              </div>
-
-              <h2 class="text-lg font-bold text-slate-900">
-                <a href="/chamados/{{ t.id }}" class="hover:text-blue-600 transition">{{ t.title }}</a>
-              </h2>
-
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                {% if t.requester_name %}
-                  <span>Solicitante/Usuário: <strong class="text-slate-700">{{ t.requester_name }}</strong></span>
-                {% endif %}
-                {% if t.hierarchy_name %}
-                  <span>Setor/Local: <strong class="text-slate-700">{{ t.hierarchy_name }}</strong></span>
-                {% endif %}
-                <span>Ativos vinculados: <strong class="text-blue-700">{{ t.assets_count }}</strong></span>
-                <span>Atualizado: {{ t.updated_at }}</span>
-              </div>
-
-              <!-- Barra de Progresso e Fase Atual -->
-              <div class="pt-2 max-w-xl space-y-1">
-                <div class="flex items-center justify-between text-xs">
-                  <span class="font-semibold text-slate-700">
-                    Fase atual: <span class="text-blue-700">{{ t.current_phase_title }}</span>
-                  </span>
-                  <span class="font-bold text-slate-700">
-                    {{ t.progress.done_tasks }}/{{ t.progress.total_tasks }} tarefas ({{ t.progress.percent }}%)
-                  </span>
-                </div>
-                <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
-                  <div class="h-full transition-all duration-300 {{ 'bg-emerald-500' if t.status == 'concluido' else 'bg-blue-600' }}"
-                       style="width: {{ t.progress.percent }}%"></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2 self-end lg:self-center shrink-0">
-              <a href="/chamados/{{ t.id }}"
-                 class="px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm shadow-sm transition {{ 'bg-blue-600 hover:bg-blue-700 text-white' if t.status == 'em_andamento' else 'bg-slate-800 hover:bg-slate-900 text-white' }}">
-                {{ 'Continuar Atendimento &rarr;' | safe if t.status == 'em_andamento' else 'Ver Checklist / Histórico' }}
-              </a>
-            </div>
-
-          </div>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="bg-white rounded-2xl p-10 text-center border border-dashed border-slate-300 space-y-3">
-        <div class="text-base font-bold text-slate-700">Nenhum chamado encontrado</div>
-        <p class="text-xs text-slate-500">
-          Clique em "+ Iniciar Novo Atendimento" para abrir seu primeiro chamado guiado por fases.
+  <section aria-label="Resultados" class="space-y-3">
+    {% for ticket in result['items'] %}
+    <article class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="min-w-0">
+        <p class="text-xs font-semibold text-slate-500">#{{ ticket.external_ref }} · {{ statuses.get(ticket.status, ticket.status) }}</p>
+        <h2 class="mt-1 break-words font-bold text-slate-900">
+          <a href="/chamados/{{ ticket.id }}" class="hover:text-blue-700">{{ ticket.title }}</a>
+        </h2>
+        {% if ticket.requester_name %}<p class="mt-1 text-sm text-slate-600">{{ ticket.requester_name }}</p>{% endif %}
+        {% if ticket.status in ('em_andamento', 'pausado') and ticket.progress.total_phases %}
+        <p class="mt-1 text-sm text-slate-600">
+          Etapa {{ ticket.current_phase_index + 1 }} de {{ ticket.progress.total_phases }}
+          · {{ ticket.current_phase_title | replace((ticket.current_phase_index + 1) ~ '. ', '', 1) }}
         </p>
-        <div>
-          <a href="/chamados/novo"
-             class="inline-flex px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">
-            + Iniciar Novo Atendimento
-          </a>
-        </div>
+        {% endif %}
       </div>
-    {% endif %}
-  </div>
+      <a href="/chamados/{{ ticket.id }}" class="rounded-xl px-4 py-2 text-sm font-bold {{ 'bg-blue-600 text-white hover:bg-blue-700' if ticket.status == 'em_andamento' else 'border border-slate-300 text-slate-700' }}">
+        {{ 'Continuar' if ticket.status == 'em_andamento' else 'Abrir' if ticket.status == 'pausado' else 'Ver atendimento' }}
+      </a>
+    </article>
+    {% else %}
+    <p class="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">Nenhum chamado encontrado.</p>
+    {% endfor %}
+  </section>
 
   {% if result.pages > 1 %}
   {% set filters = {'q': q, 'status': selected_status, 'template_id': selected_template or ''} | urlencode %}
@@ -167,7 +73,5 @@
     {% endif %}
   </nav>
   {% endif %}
-
 </div>
-
 {% endblock %}

@@ -6,17 +6,19 @@
     <div>
       <h1 class="text-2xl font-bold text-slate-900">{{ 'Editar ativo' if is_edit else 'Cadastrar em lote' if batch else 'Novo ativo' }}</h1>
     </div>
+    {% if not compact %}
     <a href="{{ '/ativos/' ~ asset.id if is_edit else '/ativos' }}" class="text-sm font-bold text-slate-600 hover:text-slate-900">Cancelar</a>
+    {% endif %}
   </div>
 
-  {% if not is_edit and selected_type and intake.batch_allowed %}
+  {% if not is_edit and not compact and selected_type and intake.batch_allowed %}
   <a href="/ativos/novo?type_id={{ selected_type.id }}{% if not batch %}&amp;lote=true{% endif %}"
      class="inline-block rounded-lg border border-blue-200 bg-white px-4 py-2 text-sm font-bold text-blue-700">
     {{ 'Cadastrar um item' if batch else 'Cadastrar em lote' }}
   </a>
   {% endif %}
 
-  <form method="post" action="{{ '/ativos/' ~ asset.id ~ '/editar' if is_edit else '/ativos/novo' }}" class="space-y-5">
+  <form method="post" action="{{ '/ativos/' ~ asset.id ~ '/editar' if is_edit else '/ativos/novo?rapido=true' if compact else '/ativos/novo' }}" class="space-y-5">
     <section class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
       <h2 class="font-bold text-slate-900">Identificação</h2>
 
@@ -25,7 +27,7 @@
       <p class="text-sm text-slate-600">A entrada é feita em estoque. O responsável é informado na entrega.</p>
       <div>
         <label class="block text-xs font-bold text-slate-600 mb-1">Tipo de ativo *</label>
-        <select name="type_id" onchange="window.location.href='/ativos/novo?type_id='+this.value{% if batch %}+'&amp;lote=true'{% endif %}" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+        <select name="type_id" onchange="window.location.href='/ativos/novo?type_id='+this.value{% if batch %}+'&amp;lote=true'{% elif compact %}+'&amp;rapido=true'{% endif %}" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
           {% for type in entity_types %}
             <option value="{{ type.id }}" {% if selected_type and selected_type.id == type.id %}selected{% endif %}>{{ type.name }}</option>
           {% endfor %}

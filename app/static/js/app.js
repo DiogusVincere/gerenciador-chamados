@@ -30,56 +30,291 @@ function showToast(message, type = "success") {
  * Funciona tanto com mouse no PC quanto com o toque do dedo no celular.
  */
 function initSortableLists() {
-  if (typeof Sortable === "undefined") return;
-
   document.querySelectorAll("[data-sortable-url]").forEach((listEl) => {
     if (listEl._sortableInitialized) return;
     listEl._sortableInitialized = true;
+    const items = () => [...listEl.children].filter((item) => item.hasAttribute("data-sort-item"));
+    let queue = Promise.resolve();
 
-    const url = listEl.getAttribute("data-sortable-url");
-    const mode = listEl.getAttribute("data-sortable-mode") || "ids"; // 'ids' ou 'keys'
+    function updateButtons() {
+      const rows = items();
+      rows.forEach((row, index) => {
+        const up = row.querySelector("[data-sort-move=up]");
+        const down = row.querySelector("[data-sort-move=down]");
+        if (up) up.disabled = index === 0;
+        if (down) down.disabled = index === rows.length - 1;
+      });
+    }
 
-    new Sortable(listEl, {
-      handle: ".drag-handle",
-      animation: 180,
-      ghostClass: "sortable-ghost",
-      dragClass: "sortable-drag",
-      delay: 60,
-      delayOnTouchOnly: true,
-      touchStartThreshold: 4,
-      onEnd: async function () {
-        const items = Array.from(listEl.querySelectorAll("[data-sort-item]"));
-        const values = items.map((el) => el.getAttribute("data-sort-item"));
-
-        const payload =
-          mode === "keys"
-            ? { ordered_keys: values }
-            : { ordered_ids: values.map((v) => parseInt(v, 10)) };
-
+    function saveOrder() {
+      updateButtons();
+      const values = items().map((item) => item.dataset.sortItem);
+      const payload = listEl.dataset.sortableMode === "keys"
+        ? { ordered_keys: values }
+        : { ordered_ids: values.map(Number) };
+      queue = queue.then(async () => {
         try {
-          const resp = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
+          const response = await fetch(listEl.dataset.sortableUrl, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
           });
-          if (resp.ok) {
-            showToast("Ordem salva automaticamente!", "info");
-          } else {
-            showToast("Erro ao salvar a nova ordem.", "error");
-          }
-        } catch (err) {
-          console.error(err);
-          showToast("Falha de conexão ao salvar ordem.", "error");
+          if (!response.ok) throw new Error("order");
+          showToast("Ordem salva.", "info");
+        } catch {
+          showToast("A ordem não foi salva. Atualize a página e tente novamente.", "error");
         }
-      },
+      });
+    }
+
+    if (typeof Sortable !== "undefined") {
+      new Sortable(listEl, {
+        handle: ".drag-handle", draggable: "[data-sort-item]", animation: 180,
+        ghostClass: "sortable-ghost", dragClass: "sortable-drag",
+        delay: 60, delayOnTouchOnly: true, touchStartThreshold: 4,
+        onEnd: (event) => { if (event.oldIndex !== event.newIndex) saveOrder(); },
+      });
+    }
+
+    listEl.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-sort-move]");
+      if (!button || button.closest("[data-sortable-url]") !== listEl) return;
+      const row = button.closest("[data-sort-item]");
+      const rows = items();
+      const index = rows.indexOf(row);
+      const up = button.dataset.sortMove === "up";
+      const neighbor = rows[index + (up ? -1 : 1)];
+      if (!neighbor) return;
+      if (up) neighbor.before(row);
+      else neighbor.after(row);
+      saveOrder();
+      if (button.disabled) row.querySelector(up ? "[data-sort-move=down]" : "[data-sort-move=up]")?.focus();
+      else button.focus();
     });
+    updateButtons();
   });
+}
+
+function initTicketQuickRegistration() {
+  const dialog = document.getElementById("quick-registration");
+  if (!dialog) return;
+
+  const frame = dialog.querySelector("iframe");
+  const tabs = [...dialog.querySelectorAll("[data-quick-tab]")];
+  const feedback = document.querySelector("[data-quick-status]");
+  const contactForm = document.querySelector("[data-quick-contacts]");
+  let feedbackTimer;
+
+  function showFeedback(message) {
+    clearTimeout(feedbackTimer);
+    feedback.textContent = message;
+    feedbackTimer = setTimeout(() => { feedback.textContent = ""; }, 6000);
+  }
+
+  function openTab(tab) {
+    tabs.forEach((item) => item.setAttribute("aria-pressed", String(item === tab)));
+    if (frame.getAttribute("src") !== tab.dataset.quickTab) frame.src = tab.dataset.quickTab;
+  }
+
+  function setOption(select, value, label, selectValue = true) {
+    let option = [...select.options].find((item) => item.value === String(value));
+    if (!option) {
+      option = new Option(label, value);
+      select.add(option);
+    }
+    if (selectValue) select.value = String(value);
+    return option;
+  }
+
+  tabs.forEach((tab) => tab.addEventListener("click", () => openTab(tab)));
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-quick-open]");
+    if (button) {
+      openTab(tabs.find((tab) => tab.dataset.quickTab === button.dataset.quickOpen) || tabs[0]);
+      dialog.showModal();
+    }
+    if (event.target.closest("[data-open-ticket-items]")) {
+      document.getElementById("ticket-items").open = true;
+    }
+  });
+  dialog.addEventListener("close", () => frame.removeAttribute("src"));
+
+  window.addEventListener("message", (event) => {
+    if (!dialog.open || event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
+    const { channel, result } = event.data || {};
+    if (channel !== "ticket-quick-registration" || !result) return;
+
+    if (result.kind === "user") {
+      document.querySelectorAll("select[data-quick-user]").forEach((select) => {
+        const kind = select.dataset.quickUser;
+        setOption(select, kind === "holder" ? result.holder : result.registration, result.holder,
+                  kind === "registration" || (kind === "holder" && !select.value));
+      });
+      const itemTemplate = document.querySelector("template[data-opening-items]");
+      const itemSelect = itemTemplate?.content.querySelector("[data-quick-user=item-registration]");
+      if (itemSelect) setOption(itemSelect, result.registration, result.holder, false);
+      const phaseUser = document.querySelector("[data-quick-phase-user]:not(:disabled)");
+      if (phaseUser && !phaseUser.value) phaseUser.value = result.holder;
+      if (result.hierarchy_id) {
+        const label = [result.cr_code, result.cr_name].filter(Boolean).join(" - ");
+        document.querySelectorAll("[data-quick-phase-cr]:not(:disabled)").forEach((select) => {
+          setOption(select, result.hierarchy_id, label, !select.value);
+        });
+      }
+      if (contactForm) contactForm.closest("details").open = true;
+      showFeedback(contactForm ? "Usuário cadastrado. Salve os dados do atendimento para vinculá-lo." : "Usuário cadastrado e selecionado.");
+    } else if (result.kind === "line") {
+      document.querySelectorAll("[data-quick-line]").forEach((select) => setOption(select, result.number, result.number));
+      const phaseLine = document.querySelector("[data-quick-phase-line]:not(:disabled)");
+      if (phaseLine && !phaseLine.value) phaseLine.value = result.number;
+      if (contactForm) contactForm.closest("details").open = true;
+      showFeedback(contactForm ? "Linha cadastrada. Salve os dados do atendimento para vinculá-la." : "Linha cadastrada e selecionada.");
+    } else if (result.kind === "asset") {
+      const stock = document.querySelector("[data-quick-stock]");
+      const accepted = (stock?.dataset.acceptedTypes || "").split(",").filter(Boolean);
+      if (stock && (!accepted.length || accepted.includes(result.type))) {
+        setOption(stock, result.id, result.label).dataset.itemType = result.type;
+        const itemsPanel = stock.closest("details");
+        if (itemsPanel) itemsPanel.open = true;
+        showFeedback("Item cadastrado. Clique em Adicionar item para incluí-lo no atendimento.");
+      } else {
+        showFeedback("Ativo cadastrado em estoque. O modelo atual exige outros tipos de ativo.");
+      }
+    } else {
+      return;
+    }
+
+    dialog.close();
+  });
+
+  contactForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = contactForm.querySelector("button");
+    submit.disabled = true;
+    try {
+      const response = await fetch(contactForm.action, { method: "POST", body: new FormData(contactForm) });
+      const result = await response.json();
+      if (!response.ok) {
+        showFeedback(result.error || "Falha ao salvar os dados do atendimento.");
+        return;
+      }
+      document.querySelector("[data-quick-line-summary]").textContent = result.line || "Sem linha";
+      if (result.user) {
+        document.querySelector("[data-quick-user-summary]").textContent = result.user;
+        contactForm.elements.recipient_registration.value = "";
+      }
+      if (result.cr) {
+        document.querySelector("[data-quick-cr-summary]").textContent = result.cr;
+        document.querySelectorAll("[data-quick-phase-cr]:not(:disabled)").forEach((select) => {
+          setOption(select, result.cr_id, result.cr, !select.value);
+        });
+      }
+      const phaseLine = document.querySelector("[data-quick-phase-line]");
+      if (phaseLine && !phaseLine.value && result.line) phaseLine.value = result.line;
+      if (result.followup) updateTicketFollowup(result.followup);
+      showFeedback(result.message);
+    } catch (error) {
+      showFeedback("Falha ao salvar os dados do atendimento.");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+function updateTicketFollowup(html) {
+  const panel = document.getElementById("ticket-followup");
+  const updated = new DOMParser().parseFromString(html, "text/html").getElementById("ticket-followup");
+  if (panel && updated) panel.replaceWith(updated);
+}
+
+function initTicketChecklist() {
+  const form = document.querySelector("[data-checklist-url]");
+  const status = form?.querySelector("[data-checklist-status]");
+  if (!status) return;
+
+  const tasks = [...form.querySelectorAll("[name=checked_tasks]")];
+  let queue = Promise.resolve();
+  let pending = 0;
+  let failed = false;
+  let timer;
+  let submitted = false;
+
+  function updateStatus() {
+    const checked = tasks.filter((task) => task.checked).length;
+    status.textContent = pending || timer ? "Salvando…" : failed
+      ? "Use Salvar para continuar depois para gravar as alterações."
+      : tasks.length ? `${checked} de ${tasks.length} tarefas marcadas` : "Dados salvos.";
+  }
+
+  function enqueue(run) {
+    pending += 1;
+    updateStatus();
+    queue = queue.then(async () => {
+      try {
+        await run();
+      } catch {
+        failed = true;
+      } finally {
+        pending -= 1;
+        updateStatus();
+      }
+    });
+  }
+
+  function draftBody() {
+    const body = new URLSearchParams({ action_mode: "save_inline" });
+    for (const [name, value] of new FormData(form)) {
+      if (name.startsWith("field__") || name === "phase_notes" || name === "boolean_field") body.append(name, value);
+    }
+    return body;
+  }
+
+  function scheduleFollowup() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      const body = draftBody();
+      enqueue(async () => {
+        const response = await fetch(form.action, { method: "POST", body });
+        if (!response.ok) throw new Error("draft");
+        updateTicketFollowup(await response.text());
+      });
+    }, 450);
+    updateStatus();
+  }
+
+  form.addEventListener("change", (event) => {
+    const task = event.target;
+    if (task.name !== "checked_tasks") return;
+    const body = new URLSearchParams({ task_id: task.value, done: task.checked ? "1" : "0" });
+    enqueue(async () => {
+      const response = await fetch(form.dataset.checklistUrl, { method: "POST", body });
+      if (!response.ok) throw new Error("task");
+    });
+    scheduleFollowup();
+  });
+  form.addEventListener("input", (event) => {
+    if (event.target.name?.startsWith("field__") || event.target.name === "phase_notes") scheduleFollowup();
+  });
+  form.addEventListener("submit", () => {
+    submitted = true;
+    clearTimeout(timer);
+  });
+  window.addEventListener("pagehide", () => {
+    if (timer && !submitted) fetch(form.action, { method: "POST", body: draftBody(), keepalive: true }).catch(() => {});
+  });
+  updateStatus();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   initSortableLists();
+  initTicketQuickRegistration();
+  initTicketChecklist();
 });
 
 document.addEventListener("htmx:afterSwap", () => {
   initSortableLists();
+  const stock = document.getElementById("stock-choice");
+  if (stock) {
+    const types = stock.dataset.acceptedTypes.split(",").filter(Boolean);
+    window.dispatchEvent(new CustomEvent("opening-stock-updated", { detail: types }));
+  }
 });
