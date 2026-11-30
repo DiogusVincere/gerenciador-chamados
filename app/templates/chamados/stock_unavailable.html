@@ -1,0 +1,24 @@
+{% if unavailable_assets %}
+<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+  <p class="font-semibold">Itens encontrados que ainda não podem ser adicionados</p>
+  <ul class="mt-1 space-y-2">
+    {% for result in unavailable_assets %}
+    <li class="break-words">
+      <a href="/ativos/{{ result.id }}" class="font-semibold underline">{{ result.display_name }} · {{ result.tag_code }}</a>
+      <p class="text-xs">
+        {% if ticket is defined and result.reserved_ticket_id == ticket.id %}
+          Já está neste chamado.
+        {% else %}
+          {{ result.unavailable_reason }}.
+          {% if result.reserved_ticket_id %}
+          <a href="/chamados/{{ result.reserved_ticket_id }}" class="font-semibold underline">Ver chamado {{ result.reserved_ref }}</a>
+          {% endif %}
+        {% endif %}
+      </p>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% elif not available_assets %}
+<p class="text-sm text-slate-600">{{ 'Nenhum item encontrado para essa busca.' if asset_q else 'Nenhum item cadastrado no estoque.' }}</p>
+{% endif %}

@@ -35,6 +35,27 @@ _AVAILABLE_ASSET = """
 """
 
 
+def stock_for_ticket(search: str, type_slugs):
+    available = list_assets(per_page=100, search=search, stock_only=True, type_slugs=type_slugs)["items"]
+    if not search.strip() and available:
+        return available, []
+    matches = list_assets(per_page=25, search=search, include_reservation=True)["items"]
+    unavailable = []
+    for item in matches:
+        if item["current_holder"]:
+            reason = "Em uso" if item["status_key"] == "em_uso" else "Com responsável"
+        elif item["status_key"] != _get_default_status(json.loads(item["statuses_schema"])):
+            reason = item["status_label"]
+        elif type_slugs and item["type_slug"] not in type_slugs:
+            reason = "Tipo incompatível com este atendimento"
+        elif item["reserved_ticket_id"]:
+            reason = "Reservado em outro chamado"
+        else:
+            continue
+        unavailable.append({**item, "unavailable_reason": reason})
+    return available, unavailable[:10]
+
+
 def _asset_types_condition(type_slugs):
     if not type_slugs:
         return "1 = 1"
@@ -246,6 +267,7 @@ def list_assets(
     hierarchy_id: Optional[int] = None,
     stock_only: bool = False,
     type_slugs=(),
+    include_reservation: bool = False,
 ) -> Dict[str, Any]:
     page = max(1, int(page or 1))
     per_page = max(10, min(200, int(per_page or 25)))
@@ -272,6 +294,15 @@ def list_assets(
         where.append(_asset_types_condition(type_slugs))
         params.extend(type_slugs)
 
+    reservation_fields = ", reserved.id AS reserved_ticket_id, reserved.external_ref AS reserved_ref" if include_reservation else ""
+    reservation_join = """
+        LEFT JOIN tickets reserved ON reserved.id = (
+            SELECT t.id FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+            WHERE ta.asset_id = a.id AND t.status IN ('em_andamento', 'pausado')
+            ORDER BY t.id DESC LIMIT 1
+        )
+    """ if include_reservation else ""
+
     sql_where = " AND ".join(where)
     with db_session() as conn:
         total = conn.execute(
@@ -286,10 +317,11 @@ def list_assets(
         rows = conn.execute(
             f"""
             SELECT a.*, et.name AS type_name, et.slug AS type_slug, et.fields_schema, et.statuses_schema,
-                   CASE WHEN h.code <> '' THEN h.code || ' - ' || h.name ELSE h.name END AS hierarchy_name
+                   CASE WHEN h.code <> '' THEN h.code || ' - ' || h.name ELSE h.name END AS hierarchy_name{reservation_fields}
             FROM assets a
             JOIN entity_types et ON et.id = a.type_id
             LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+            {reservation_join}
             WHERE {sql_where}
             ORDER BY a.updated_at DESC, a.id DESC
             LIMIT ? OFFSET ?

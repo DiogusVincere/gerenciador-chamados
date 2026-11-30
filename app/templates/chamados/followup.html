@@ -1,28 +1,14 @@
 <section id="ticket-followup" aria-labelledby="ticket-followup-title"
          class="scroll-mt-24 space-y-3 rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
   <div>
-    <h2 id="ticket-followup-title" class="font-bold text-slate-900">Acompanhamento</h2>
+    <h2 id="ticket-followup-title" class="font-bold text-slate-900">Anotações das etapas</h2>
     <p class="text-sm text-slate-600">{{ ticket.progress.completed_phases }} de {{ ticket.progress.total_phases }} etapas concluídas</p>
   </div>
 
-  {% if ticket.requester_name or ticket.state.line_number or ticket.linked_assets %}
+  {% if ticket.requester_name or ticket.state.line_number %}
   <dl class="space-y-1 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-    {% if ticket.requester_name %}<div><dt class="inline font-semibold">Pessoa de referência:</dt> <dd class="inline">{{ ticket.requester_name }}</dd></div>{% endif %}
+    {% if ticket.requester_name %}<div><dt class="inline font-semibold">Quem abriu o chamado:</dt> <dd class="inline">{{ ticket.requester_name }}</dd></div>{% endif %}
     {% if ticket.state.line_number %}<div><dt class="inline font-semibold">Linha:</dt> <dd class="inline">{{ ticket.state.line_number }}</dd></div>{% endif %}
-    {% for item in ticket.linked_assets %}
-    <div>
-      <dt class="inline font-semibold">{{ item.display_name }} ({{ item.tag_code }}):</dt>
-      <dd class="inline">
-        {% if item.delivered_at %}
-          Entregue a {{ item.delivered_to }}{% if hierarchy_by_id.get(item.delivered_cr) %} · {{ hierarchy_by_id[item.delivered_cr] }}{% endif %}.
-        {% elif item.recipient %}
-          Vai receber: {{ item.recipient.name }}{% if hierarchy_by_id.get(item.recipient.hierarchy_id) %} · {{ hierarchy_by_id[item.recipient.hierarchy_id] }}{% endif %}.
-        {% else %}
-          {{ 'Destinatário pendente' if ticket.state.require_item_recipients else 'Adicionado' }}
-        {% endif %}
-      </dd>
-    </div>
-    {% endfor %}
   </dl>
   {% endif %}
 

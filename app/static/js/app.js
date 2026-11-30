@@ -102,6 +102,7 @@ function initTicketQuickRegistration() {
   const feedback = document.querySelector("[data-quick-status]");
   const contactForm = document.querySelector("[data-quick-contacts]");
   let feedbackTimer;
+  let targetId;
 
   function showFeedback(message) {
     clearTimeout(feedbackTimer);
@@ -128,11 +129,13 @@ function initTicketQuickRegistration() {
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-quick-open]");
     if (button) {
+      targetId = button.dataset.quickTarget;
       openTab(tabs.find((tab) => tab.dataset.quickTab === button.dataset.quickOpen) || tabs[0]);
       dialog.showModal();
     }
     if (event.target.closest("[data-open-ticket-items]")) {
-      document.getElementById("ticket-items").open = true;
+      const picker = document.getElementById("ticket-add-item");
+      if (picker) picker.open = true;
     }
   });
   dialog.addEventListener("close", () => frame.removeAttribute("src"));
@@ -146,27 +149,37 @@ function initTicketQuickRegistration() {
       document.querySelectorAll("select[data-quick-user]").forEach((select) => {
         const kind = select.dataset.quickUser;
         setOption(select, kind === "holder" ? result.holder : result.registration, result.holder,
-                  kind === "registration" || (kind === "holder" && !select.value));
+                  targetId ? select.id === targetId : kind === "registration" || (kind === "holder" && !select.value));
       });
       const itemTemplate = document.querySelector("template[data-opening-items]");
       const itemSelect = itemTemplate?.content.querySelector("[data-quick-user=item-registration]");
       if (itemSelect) setOption(itemSelect, result.registration, result.holder, false);
-      const phaseUser = document.querySelector("[data-quick-phase-user]:not(:disabled)");
-      if (phaseUser && !phaseUser.value) phaseUser.value = result.holder;
-      if (result.hierarchy_id) {
-        const label = [result.cr_code, result.cr_name].filter(Boolean).join(" - ");
-        document.querySelectorAll("[data-quick-phase-cr]:not(:disabled)").forEach((select) => {
-          setOption(select, result.hierarchy_id, label, !select.value);
-        });
+      if (targetId) {
+        showFeedback("Usuário selecionado. Clique em Salvar item.");
+      } else {
+        const phaseUser = document.querySelector("[data-quick-phase-user]:not(:disabled)");
+        if (phaseUser && !phaseUser.value) phaseUser.value = result.holder;
+        if (result.hierarchy_id) {
+          const label = [result.cr_code, result.cr_name].filter(Boolean).join(" - ");
+          document.querySelectorAll("[data-quick-phase-cr]:not(:disabled)").forEach((select) => {
+            setOption(select, result.hierarchy_id, label, !select.value);
+          });
+        }
+        showFeedback("Usuário cadastrado.");
       }
-      if (contactForm) contactForm.closest("details").open = true;
-      showFeedback(contactForm ? "Usuário cadastrado. Salve os dados do atendimento para vinculá-lo." : "Usuário cadastrado e selecionado.");
     } else if (result.kind === "line") {
-      document.querySelectorAll("[data-quick-line]").forEach((select) => setOption(select, result.number, result.number));
-      const phaseLine = document.querySelector("[data-quick-phase-line]:not(:disabled)");
-      if (phaseLine && !phaseLine.value) phaseLine.value = result.number;
-      if (contactForm) contactForm.closest("details").open = true;
-      showFeedback(contactForm ? "Linha cadastrada. Salve os dados do atendimento para vinculá-la." : "Linha cadastrada e selecionada.");
+      document.querySelectorAll("[data-item-line]").forEach((select) => {
+        setOption(select, result.number, result.number, select.id === targetId);
+      });
+      if (targetId) {
+        showFeedback("Linha selecionada. Clique em Salvar item.");
+      } else {
+        document.querySelectorAll("[data-quick-line]").forEach((select) => setOption(select, result.number, result.number));
+        const phaseLine = document.querySelector("[data-quick-phase-line]:not(:disabled)");
+        if (phaseLine && !phaseLine.value) phaseLine.value = result.number;
+        if (contactForm) contactForm.closest("details").open = true;
+        showFeedback(contactForm ? "Linha cadastrada. Salve os dados do atendimento para vinculá-la." : "Linha cadastrada e selecionada.");
+      }
     } else if (result.kind === "asset") {
       const stock = document.querySelector("[data-quick-stock]");
       const accepted = (stock?.dataset.acceptedTypes || "").split(",").filter(Boolean);
@@ -197,9 +210,8 @@ function initTicketQuickRegistration() {
         return;
       }
       document.querySelector("[data-quick-line-summary]").textContent = result.line || "Sem linha";
-      if (result.user) {
-        document.querySelector("[data-quick-user-summary]").textContent = result.user;
-        contactForm.elements.recipient_registration.value = "";
+      if (result.user !== null) {
+        document.querySelector("[data-quick-user-summary]").textContent = result.user || "Em aberto";
       }
       if (result.cr) {
         document.querySelector("[data-quick-cr-summary]").textContent = result.cr;

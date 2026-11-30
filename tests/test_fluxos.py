@@ -376,6 +376,16 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertIn(b"Acompanhamento", body)
         self.assertIn(b"Pessoa A", body)
         self.assertIn(b"Pessoa B", body)
+        self.assertLess(body.index(b'id="ticket-items"'), body.index(b'id="active-phase"'))
+        self.assertIn(f'id="ticket-item-{phone}"'.encode(), body)
+        line = tickets.register_phone_line("(11) 92345-0001")
+        code, headers, _ = asyncio.run(request("POST", f"/chamados/{ticket_id}/ativos/{chip}/destinatario",
+                                              form={"recipient_registration": "0222", "item_line": line,
+                                                    "item_iccid": "89550000000000000009",
+                                                    "item_notes": "Pendente confirmar operadora"}))
+        self.assertEqual(code, 303)
+        self.assertNotIn(b"err=", headers[b"location"])
+        self.assertFalse(inventory.get_asset(chip)["custom_data"]["numero_linha"])
         with self.assertRaises(ValueError):
             tickets.link_asset_to_ticket(ticket_id, second_phone, "Principal", "Teste", "0111")
         self.assertTrue(tickets.complete_phase_and_advance(
@@ -384,11 +394,22 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual(inventory.get_asset(phone)["current_holder"], "Pessoa A (0111)")
         self.assertEqual(inventory.get_asset(chip)["current_holder"], "Pessoa B (0222)")
         self.assertEqual(inventory.get_asset(chip)["hierarchy_id"], other_cr)
+        stored_chip = inventory.get_asset(chip)["custom_data"]
+        self.assertFalse(stored_chip["numero_linha"])
+        self.assertEqual(stored_chip["iccid"], "89550000000000000001")
+        _, _, cards = asyncio.run(request("GET", f"/chamados/{ticket_id}"))
+        self.assertIn(b"Pendente confirmar operadora", cards)
+        self.assertIn(line.encode(), cards)
+        self.assertIn(b"89550000000000000009", cards)
+        self.assertIn("Vínculo pendente".encode(), cards)
 
         with self.assertRaises(ValueError):
             inventory.register_movement(second_phone, "Entrega", "em_uso", "Pessoa A", self.cr, "Teste", "")
         inventory.register_movement(phone, "Devolucao", "", "", self.cr, "Teste", "")
         inventory.register_movement(second_phone, "Entrega", "em_uso", "Pessoa A (0111)", self.cr, "Teste", "")
+        _, _, history = asyncio.run(request("GET", f"/chamados/{ticket_id}"))
+        self.assertIn(b"Entregue a Pessoa A (0111)", history)
+        self.assertIn(b"Entrega-MISTA".upper(), history)
 
         another_chip = inventory.create_assets(
             2, ["89550000000000000002"], "Outro chip", self.cr, "", {"operadora": "Vivo"}, "Teste",
@@ -435,6 +456,35 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual(saved["field_values"][key], "11999998888")
         _, _, body = asyncio.run(request("GET", f"/chamados/{kit}", query={"phase": 1}))
         self.assertIn(b"Protocolo AB-123", body)
+
+    def test_stock_search_explains_reservation_and_requester_is_separate(self):
+        inventory.create_user("Pessoa que abriu", "0123", self.cr)
+        phone = self.phone()
+        reserved = self.delivery(assets=[phone])
+        code, _, body = asyncio.run(request("GET", "/chamados/novo", query={
+            "template_id": self.templates["entrega-so-aparelho"], "asset_q": "012345678901234",
+        }))
+        self.assertEqual(code, 200)
+        self.assertIn(b"Reservado em outro chamado", body)
+        self.assertIn(f'href="/chamados/{reserved}"'.encode(), body)
+        self.assertNotIn(f'<option value="{phone}" data-item-type'.encode(), body)
+        tickets.unlink_asset_from_ticket(reserved, phone, "Teste")
+        _, _, body = asyncio.run(request("GET", "/chamados/novo", query={
+            "template_id": self.templates["entrega-so-aparelho"], "asset_q": "012345678901234",
+        }))
+        self.assertIn(f'<option value="{phone}" data-item-type'.encode(), body)
+        code, headers, _ = asyncio.run(request("POST", "/chamados/novo", form={
+            "template_id": self.templates["entrega-so-aparelho"], "external_ref": "SOLICITANTE",
+            "requester_name": "Pessoa que abriu (0123)",
+        }))
+        self.assertEqual(code, 303)
+        ticket_path = headers[b"location"].decode()
+        ticket_id = int(ticket_path.rsplit("/", 1)[-1])
+        ticket = tickets.get_ticket(ticket_id)
+        self.assertEqual(ticket["requester_name"], "Pessoa que abriu (0123)")
+        self.assertIsNone(ticket["hierarchy_id"])
+        _, _, body = asyncio.run(request("GET", ticket_path))
+        self.assertNotIn(b'value="Pessoa que abriu (0123)" selected', body)
 
     def test_network_requires_credentials_and_blocks_cross_origin_posts(self):
         self.assertEqual(asyncio.run(request("GET", "/ativos"))[0], 200)

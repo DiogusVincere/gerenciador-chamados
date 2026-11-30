@@ -278,3 +278,33 @@
 - Novas rotas: POST /modelos/{id}/disponibilidade e POST /modelos/{id}/fases/{phase_id}/regras/reordenar. O editor usa as tabelas e rotas de manutenção existentes. A gravação do roteiro verifica se houve outra edição antes de atualizar.
 - Arquivos da etapa: serviço e rotas de modelos, templates modelos_chamado/index.html, editor.html e forms.html, lista de chamados, JavaScript de ordenação e tests/test_fluxos.py.
 - Validação: 13 testes automatizados passaram, incluindo criação do rascunho, montagem, prévia, publicação e entrega feita por um chamado que usa o modelo novo. No Edge, a ordenação, a prévia atualizada e o formulário de entrega foram conferidos nas larguras úteis de 492 e 1256 px.
+
+### Acompanhamento do chamado e entrega por item
+
+- A ficha tem um painel de Acompanhamento que reúne pessoa de referência, linha, destinatários, entregas efetivas e respostas e observações por etapa. Os dados da etapa atual são salvos conforme o preenchimento e permanecem visíveis ao avançar. Entregas concluídas são exibidas a partir das movimentações do chamado.
+- O modelo Entrega de aparelho ou chip é instalado uma vez quando os tipos padrão aceitam o status Em uso. O mesmo chamado permite apenas aparelho, apenas chip ou uma entrega mista. Cada item pode ter um destinatário diferente e usa o CR desse usuário na entrega.
+- O vínculo de um segundo aparelho com o mesmo usuário é bloqueado na escolha do destinatário, na conclusão do chamado e na movimentação manual. O aparelho atual deve ser devolvido primeiro. O chip pode ser entregue à mesma pessoa.
+- Nova rota POST /chamados/{id}/ativos/{asset_id}/destinatario. O salvamento automático usa a rota existente de processamento de etapa com action_mode=save_inline. Os destinatários ficam no estado do chamado e a entrega realizada continua no histórico de movimentações. Nenhuma tabela adicionada.
+- Arquivos: banco, serviços de ativos, modelos e chamados, motor de regras, rotas de chamados, templates new.html, detail.html e followup.html, JavaScript da interface e tests/test_fluxos.py.
+- Validação: 15 testes passaram. O Edge confirmou dois destinatários e uma anotação no acompanhamento sem navegação. Os testes cobriram histórico após devolução, entregas mistas e avulsas e bloqueio concorrente de outro aparelho.
+
+### Acompanhamento à esquerda com cartões editáveis
+
+- A coluna esquerda da ficha mostra um cartão aberto por aparelho ou chip, com identificação, destinatário, CR e observação do item. Para chips, também há seleção e cadastro rápido da linha. A etapa do atendimento fica à direita no computador e depois dos cartões no celular.
+- Cada cartão salva seus próprios campos pela rota existente POST /chamados/{id}/ativos/{asset_id}/destinatario. O salvamento atualiza apenas aquele cartão, e o cadastro rápido preenche somente o campo que abriu a guia. As observações ficam em ticket_assets.notes, e a linha planejada é aplicada ao chip quando a entrega for concluída. Nenhuma tabela ou rota adicionada.
+- Arquivos alterados: serviço, rotas e motor de regras de chamados, templates detail.html e followup.html, app/static/js/app.js e tests/test_fluxos.py.
+- Validação: 15 testes passaram. No Edge, a posição à esquerda foi confirmada, uma linha foi cadastrada pelo cartão do chip e a observação ainda em edição no cartão do aparelho foi preservada.
+
+### Solicitante e transparência da busca de estoque
+
+- A abertura e a ficha identificam explicitamente quem abriu o chamado. O nome pode ser digitado mesmo que a pessoa não esteja cadastrada no estoque. Novos registros distinguem o solicitante dos destinatários dos itens e não preenchem os dados de entrega a partir do solicitante.
+- As buscas exibem resultados disponíveis e também indicam quando um item encontrado está em uso, reservado ou é incompatível com o tipo de atendimento. Uma reserva aponta para o chamado correspondente. A regra de disponibilidade continua aplicada na gravação.
+- Arquivos alterados: serviços de ativos e chamados, rotas de chamados, templates de abertura, detalhe, acompanhamento e stock_unavailable.html, JavaScript e teste de fluxo. Nenhuma rota ou tabela adicionada.
+- Diagnóstico no banco local em leitura: três aparelhos em estoque estavam reservados e um estava em uso. Validação: 16 testes passaram, e o clique em Buscar no Edge mostrou um item reservado e um disponível, preservando o número digitado.
+
+### Linha e ICCID no cartão do chip
+
+- O cartão reúne linha e ICCID. O ICCID começa com o valor do estoque e o valor informado fica salvo no chamado. A linha anotada aparece com Vínculo pendente quando ainda não corresponde ao cadastro do chip.
+- O preenchimento do cartão é separado do vínculo efetivo. Concluir a entrega preserva os dados do cartão sem copiar automaticamente a linha informada para o ativo. O processo posterior de conferência e vínculo será definido com a equipe.
+- Arquivos alterados: serviço, rotas e motor de regras de chamados, template detail.html, tests/test_fluxos.py e este registro. Nenhuma rota ou tabela adicionada.
+- Validação: 16 testes passaram. A entrega preserva linha e ICCID no cartão e mantém os valores anteriores do cadastro de estoque.

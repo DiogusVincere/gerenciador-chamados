@@ -87,14 +87,17 @@ def _set_item_recipient(conn, state, asset_id: int, registration: str):
     return recipient
 
 
-def set_item_recipient(ticket_id: int, asset_id: int, registration: str, technician: str) -> None:
+def set_item_recipient(ticket_id: int, asset_id: int, registration: str, technician: str,
+                       *, item_notes: Optional[str] = None, item_line: Optional[str] = None,
+                       item_iccid: Optional[str] = None) -> None:
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         ticket = conn.execute("SELECT status, state_json FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
         if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
             raise ValueError("O atendimento está encerrado.")
         asset = conn.execute("""
-            SELECT a.tag_code FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
+            SELECT a.tag_code, a.custom_data, et.fields_schema FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
+            JOIN entity_types et ON et.id = a.type_id
             WHERE ta.ticket_id = ? AND ta.asset_id = ?
         """, (ticket_id, asset_id)).fetchone()
         if not asset:
@@ -105,6 +108,35 @@ def set_item_recipient(ticket_id: int, asset_id: int, registration: str, technic
             raise ValueError("Este item já foi entregue.")
         state = json.loads(ticket["state_json"])
         recipient = _set_item_recipient(conn, state, asset_id, registration)
+        if item_notes is not None:
+            conn.execute("UPDATE ticket_assets SET notes = ? WHERE ticket_id = ? AND asset_id = ?",
+                         (item_notes.strip(), ticket_id, asset_id))
+        if item_line is not None:
+            lines = state.setdefault("item_lines", {})
+            if item_line:
+                fields = {field["key"] for field in json.loads(asset["fields_schema"])}
+                if "numero_linha" not in fields:
+                    raise ValueError("Este tipo de item não tem um campo para linha.")
+                current_line = str(json.loads(asset["custom_data"] or "{}").get("numero_linha") or "")
+                if item_line != current_line and not conn.execute(
+                    "SELECT 1 FROM app_settings WHERE key = ?", (f"phone_line:{item_line}",),
+                ).fetchone():
+                    raise ValueError("Selecione uma linha cadastrada.")
+                lines[str(asset_id)] = item_line
+            else:
+                lines.pop(str(asset_id), None)
+        if item_iccid is not None:
+            fields = {field["key"] for field in json.loads(asset["fields_schema"])}
+            if "iccid" not in fields:
+                raise ValueError("Este item não tem campo de ICCID.")
+            iccid = re.sub(r"[\s-]+", "", item_iccid)
+            if iccid and (not iccid.isascii() or not iccid.isdecimal() or len(iccid) > 32):
+                raise ValueError("Informe apenas os dígitos do ICCID.")
+            iccids = state.setdefault("item_iccids", {})
+            if iccid:
+                iccids[str(asset_id)] = iccid
+            else:
+                iccids.pop(str(asset_id), None)
         conn.execute("UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
                      (json.dumps(state, ensure_ascii=False), now_iso(), ticket_id))
         label = recipient["holder"] if recipient else "Sem destinatário"
@@ -235,7 +267,7 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             """
             SELECT ta.id AS link_id, ta.asset_id, ta.asset_role, ta.notes AS link_notes, ta.created_at AS linked_at,
                    a.tag_code, a.display_name, a.status_key, a.current_holder, a.custom_data,
-                   et.name AS type_name, et.slug AS type_slug, et.statuses_schema,
+                   et.name AS type_name, et.slug AS type_slug, et.statuses_schema, et.fields_schema,
                    h.name AS asset_hierarchy_name,
                    delivered.to_holder AS delivered_to, delivered.to_hierarchy_id AS delivered_cr,
                    delivered.created_at AS delivered_at
@@ -264,6 +296,15 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             registration = st.get("item_recipients", {}).get(str(la["asset_id"]), "")
             la["recipient_registration"] = registration
             la["recipient"] = get_registered_user(conn, registration) if registration else None
+            fields = {field["key"] for field in json.loads(la["fields_schema"])}
+            custom_data = json.loads(la["custom_data"] or "{}")
+            asset_key = str(la["asset_id"])
+            la["can_set_line"] = "numero_linha" in fields
+            la["can_set_iccid"] = "iccid" in fields
+            la["planned_line"] = st.get("item_lines", {}).get(asset_key, "")
+            la["registered_line"] = str(custom_data.get("numero_linha") or "") if la["can_set_line"] else ""
+            la["item_line"] = la["planned_line"] or la["registered_line"]
+            la["item_iccid"] = st.get("item_iccids", {}).get(asset_key) or custom_data.get("iccid", "")
             linked_assets.append(la)
 
         d["linked_assets"] = linked_assets
@@ -312,7 +353,7 @@ def _apply_registered_line(conn, state, number: str) -> None:
 
 
 def update_ticket_contacts(ticket_id: int, requester_name: str, hierarchy_id: Optional[int],
-                           line_number: str, technician: str) -> None:
+                           line_number: str, technician: str, *, requester_only: bool = False) -> None:
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         ticket = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
@@ -320,7 +361,9 @@ def update_ticket_contacts(ticket_id: int, requester_name: str, hierarchy_id: Op
             raise ValueError("Escolha um atendimento aberto.")
         state = json.loads(ticket["state_json"])
         _apply_registered_line(conn, state, line_number)
-        recipient = requester_name or ticket["requester_name"]
+        if requester_only:
+            state["requester_only"] = True
+        recipient = requester_name if requester_only else requester_name or ticket["requester_name"]
         location = hierarchy_id if hierarchy_id is not None else ticket["hierarchy_id"]
         now = now_iso()
         conn.execute("""
@@ -339,6 +382,7 @@ def create_ticket(
     technician: str,
     initial_assets: Optional[List[Dict[str, Any]]] = None,
     line_number: str = "",
+    requester_only: bool = False,
 ) -> int:
     tpl = modelos_service.get_ticket_template(template_id)
     if not tpl or not tpl["is_active"]:
@@ -346,6 +390,7 @@ def create_ticket(
 
     ts = now_iso()
     initial_state = _build_initial_state_from_template(tpl)
+    initial_state["requester_only"] = requester_only
 
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -453,7 +498,10 @@ def unlink_asset_from_ticket(ticket_id: int, asset_id: int, technician: str) -> 
         removed = conn.execute("DELETE FROM ticket_assets WHERE ticket_id = ? AND asset_id = ?", (ticket_id, asset_id))
         if asset and removed.rowcount:
             state = json.loads(ticket["state_json"])
-            if state.get("item_recipients", {}).pop(str(asset_id), None):
+            recipient = state.get("item_recipients", {}).pop(str(asset_id), None)
+            line = state.get("item_lines", {}).pop(str(asset_id), None)
+            iccid = state.get("item_iccids", {}).pop(str(asset_id), None)
+            if recipient or line or iccid:
                 conn.execute("UPDATE tickets SET state_json = ? WHERE id = ?",
                              (json.dumps(state, ensure_ascii=False), ticket_id))
             _append_timeline_in_conn(

@@ -31,21 +31,15 @@
           <input name="external_ref" value="{{ submitted.get('external_ref', '') }}" required placeholder="Ex.: CH-1024"
                  class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
         </label>
-        <div>
-          <div class="flex items-center justify-between gap-2">
-            <label for="recipient" class="text-sm font-semibold">Pessoa de referência</label>
-            <button type="button" data-quick-open="/ativos/usuarios?rapido=true" class="text-sm font-semibold text-blue-700">+ Novo usuário</button>
-          </div>
-          <select id="recipient" name="recipient_registration" data-quick-user="registration"
-                  class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
-            <option value="">Selecione o usuário</option>
-            {% for user in users %}
-            <option value="{{ user.registration }}" {% if submitted.get('recipient_registration') == user.registration %}selected{% endif %}>
-              {{ user.holder }}{% if user.cr_code %} · CR {{ user.cr_code }}{% endif %}
-            </option>
-            {% endfor %}
-          </select>
-        </div>
+        <label class="block text-sm font-semibold">
+          Quem abriu o chamado?
+          <input name="requester_name" value="{{ submitted.get('requester_name', '') }}"
+                 list="opening-requesters" placeholder="Nome do solicitante"
+                 class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2" />
+          <datalist id="opening-requesters">
+            {% for user in users %}<option value="{{ user.holder }}"></option>{% endfor %}
+          </datalist>
+        </label>
         <div>
           <div class="flex items-center justify-between gap-2">
             <label for="opening-line" class="text-sm font-semibold">Linha <span class="font-normal text-slate-500">opcional</span></label>
@@ -71,7 +65,7 @@
           <label class="block text-sm font-medium">
             CR de destino
             <select name="hierarchy_id" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
-              <option value="">Usar o CR do usuário</option>
+              <option value="">Selecione, se houver</option>
               {% for node in hierarchy_nodes %}
               <option value="{{ node.id }}" {% if submitted.get('hierarchy_id') == node.id|string %}selected{% endif %}>{{ node.full_path }}</option>
               {% endfor %}
@@ -115,7 +109,7 @@
             <select id="stock-choice" data-quick-stock
                     data-accepted-types="{{ (selected_template.structure.allowed_asset_types or selected_template.structure.required_asset_types) | join(',') if selected_template else '' }}"
                     class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2">
-              <option value="">{{ 'Selecione' if available_assets else 'Nenhum item encontrado' }}</option>
+              <option value="">{{ 'Selecione' if available_assets else 'Nenhum item disponível' }}</option>
               {% for item in available_assets %}
               <option value="{{ item.id }}" data-item-type="{{ item.type_slug }}">{{ item.type_name }} · {{ item.tag_code }} · {{ item.display_name }}</option>
               {% endfor %}
@@ -124,6 +118,7 @@
           <button type="button" @click="const select = document.getElementById('stock-choice'); const item = select.selectedOptions[0]; if (item.value && !linked.some(entry => entry.id === item.value)) linked.push({id: item.value, label: item.textContent.trim(), type: item.dataset.itemType, recipient: '', role: $el.parentElement.querySelector('[data-opening-role]')?.value || 'Principal'}); select.selectedIndex = 0"
                   class="rounded-xl border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Adicionar item</button>
         </div>
+        {% include "chamados/stock_unavailable.html" %}
       </div>
       <p x-show="!linked.length" class="text-sm text-slate-500">Você também pode adicionar itens depois de iniciar.</p>
       <ul x-show="linked.length" class="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3">

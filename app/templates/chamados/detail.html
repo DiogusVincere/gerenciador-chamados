@@ -20,7 +20,7 @@
       <button class="rounded-xl bg-blue-600 px-3 py-2 text-sm font-bold text-white">Retomar atendimento</button>
     </form>
     {% endif %}
-    <a href="#ticket-followup" class="text-sm font-semibold text-blue-700 lg:hidden">Ver acompanhamento</a>
+    <a href="#active-phase" class="text-sm font-semibold text-blue-700 lg:hidden">Ir para a etapa</a>
   </header>
 
   {% if phases|length > 1 %}
@@ -35,7 +35,236 @@
   </nav>
   {% endif %}
 
-  <div class="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+  <div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.55fr)]">
+    <aside class="space-y-3">
+      <section id="ticket-items" aria-labelledby="ticket-items-title"
+               class="scroll-mt-24 rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
+        <h2 id="ticket-items-title" class="font-bold text-slate-900">Acompanhamento</h2>
+        <p class="text-sm text-slate-600">{{ ticket.linked_assets|length }} {{ 'item' if ticket.linked_assets|length == 1 else 'itens' }} no chamado</p>
+        <div class="mt-3 space-y-3">
+          {% if items_open and (msg or err) %}
+          <p role="status" class="rounded-lg px-2 py-1 text-xs {{ 'bg-rose-50 text-rose-800' if err else 'bg-emerald-50 text-emerald-800' }}">{{ err or msg }}</p>
+          {% endif %}
+          {% if ticket.linked_assets %}
+          <ul class="space-y-3">
+            {% for asset in ticket.linked_assets %}
+            <li id="ticket-item-{{ asset.asset_id }}" class="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              {% if edited_item == asset.asset_id and (msg or err) %}
+              <p role="status" class="w-full rounded-md px-2 py-1 text-xs {{ 'bg-rose-100 text-rose-800' if err else 'bg-emerald-100 text-emerald-800' }}">{{ err or msg }}</p>
+              {% endif %}
+              <div class="min-w-0">
+                <a href="/ativos/{{ asset.asset_id }}" class="break-words text-sm font-semibold text-blue-700">{{ asset.display_name }}</a>
+                <p class="break-words text-xs text-slate-600">{{ asset.type_name }} · {{ asset.tag_code }}</p>
+                {% set location_id = asset.delivered_cr if asset.delivered_at else asset.recipient.hierarchy_id if asset.recipient else none %}
+                {% if asset.delivered_at %}<p class="mt-1 text-xs font-semibold text-emerald-700">Entregue a {{ asset.delivered_to }}</p>
+                {% elif not asset.recipient and ticket.state.require_item_recipients %}<p class="mt-1 text-xs font-semibold text-amber-800">Falta escolher quem recebe</p>{% endif %}
+                {% if hierarchy_by_id.get(location_id) %}<p class="mt-1 text-xs text-slate-700">CR: {{ hierarchy_by_id[location_id] }}</p>{% endif %}
+                {% if not can_edit or asset.delivered_at %}
+                  {% if asset.recipient and not asset.delivered_at %}<p class="text-xs">Destinatário: {{ asset.recipient.holder }}</p>{% endif %}
+                  {% if asset.item_iccid %}<p class="break-all text-xs">ICCID: {{ asset.item_iccid }}</p>{% endif %}
+                  {% if asset.item_line %}
+                  <p class="text-xs">Linha: {{ asset.item_line }}{% if asset.planned_line and asset.planned_line != asset.registered_line %} · Vínculo pendente{% endif %}</p>
+                  {% endif %}
+                  {% if asset.link_notes %}<p class="mt-1 whitespace-pre-wrap break-words text-sm">{{ asset.link_notes }}</p>{% endif %}
+                {% endif %}
+              </div>
+              {% if can_edit and not asset.delivered_at %}
+              <form method="post" action="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/desvincular"
+                    hx-post="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/desvincular"
+                    hx-select="#ticket-items" hx-select-oob="#phase-item-requirements, #ticket-followup" hx-target="#ticket-items" hx-swap="outerHTML">
+                <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+                <button class="text-xs font-semibold text-rose-700" aria-label="Remover {{ asset.display_name }}">Remover</button>
+              </form>
+              {% endif %}
+              {% if can_edit and not asset.delivered_at %}
+              <form action="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/destinatario" method="post"
+                    hx-post="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/destinatario"
+                    hx-select="#ticket-item-{{ asset.asset_id }}" hx-select-oob="#phase-item-requirements, #ticket-followup"
+                    hx-target="#ticket-item-{{ asset.asset_id }}" hx-swap="outerHTML" class="w-full space-y-2">
+                <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+                <div>
+                  <div class="flex justify-between gap-2 text-xs font-semibold">
+                    <label for="item-user-{{ asset.asset_id }}">Quem recebe?</label>
+                    <button type="button" data-quick-open="/ativos/usuarios?rapido=true" data-quick-target="item-user-{{ asset.asset_id }}" class="text-blue-700">+ Novo usuário</button>
+                  </div>
+                  <select id="item-user-{{ asset.asset_id }}" name="recipient_registration" data-quick-user="item-registration"
+                          class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                    <option value="">Escolha um usuário</option>
+                    {% for person in users %}
+                    <option value="{{ person.registration }}" {% if person.registration == asset.recipient_registration %}selected{% endif %}>{{ person.holder }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                {% if asset.can_set_iccid %}
+                <input type="hidden" name="item_iccid_edit" value="true" />
+                <label class="block text-xs font-semibold">ICCID do chip
+                  <input name="item_iccid" value="{{ asset.item_iccid }}" inputmode="numeric" spellcheck="false"
+                         placeholder="Digite ou leia o ICCID"
+                         class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+                </label>
+                {% endif %}
+                {% if asset.can_set_line %}
+                <div>
+                  <div class="flex justify-between gap-2 text-xs font-semibold">
+                    <label for="item-line-{{ asset.asset_id }}">Linha do chip</label>
+                    <button type="button" data-quick-open="/chamados/cadastro-linha" data-quick-target="item-line-{{ asset.asset_id }}" class="text-blue-700">+ Nova linha</button>
+                  </div>
+                  <select id="item-line-{{ asset.asset_id }}" name="item_line" data-item-line class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                    <option value="">Selecionar depois</option>
+                    {% if asset.item_line and asset.item_line not in phone_lines %}<option value="{{ asset.item_line }}" selected>{{ asset.item_line }}</option>{% endif %}
+                    {% for line in phone_lines %}<option value="{{ line }}" {% if line == asset.item_line %}selected{% endif %}>{{ line }}</option>{% endfor %}
+                  </select>
+                  {% if asset.planned_line and asset.planned_line != asset.registered_line %}
+                  <p class="mt-1 text-xs font-semibold text-amber-800">Vínculo pendente</p>
+                  {% endif %}
+
+                </div>
+                {% endif %}
+                <label class="block text-xs font-semibold">Observação do item
+                  <textarea name="item_notes" rows="2" placeholder="O que falta conferir ou registrar?"
+                            class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">{{ asset.link_notes or '' }}</textarea>
+                </label>
+                <button class="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Salvar item</button>
+              </form>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="text-sm text-slate-500">Nenhum item adicionado.</p>
+          {% endif %}
+          {% if can_edit %}
+          <details id="ticket-add-item" class="space-y-2 border-t border-slate-200 pt-2" {% if items_open or not ticket.linked_assets %}open{% endif %}>
+            <summary class="cursor-pointer text-sm font-semibold text-blue-700">+ Adicionar aparelho ou chip</summary>
+          <form method="get" action="/chamados/{{ ticket.id }}" hx-get="/chamados/{{ ticket.id }}"
+                hx-target="#ticket-items" hx-select="#ticket-items" hx-swap="outerHTML" class="flex items-end gap-2">
+            <input type="hidden" name="phase" value="{{ view_phase_idx }}" />
+            <input type="hidden" name="itens" value="true" />
+            <label class="min-w-0 grow text-xs font-semibold">Buscar no estoque
+              <input name="asset_q" value="{{ asset_q }}" placeholder="IMEI, ICCID ou modelo"
+                     class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+            </label>
+            <button class="rounded-lg border border-slate-300 px-2 py-2 text-xs font-semibold">Buscar</button>
+          </form>
+          <form action="/chamados/{{ ticket.id }}/ativos/vincular" method="post"
+                hx-post="/chamados/{{ ticket.id }}/ativos/vincular"
+                hx-select="#ticket-items" hx-select-oob="#phase-item-requirements, #ticket-followup" hx-target="#ticket-items" hx-swap="outerHTML" class="space-y-2">
+            <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+            {% if asset_roles %}
+            <label class="block text-xs font-semibold">Uso do item
+              <select name="asset_role" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                {% for role in asset_roles %}<option value="{{ role }}">{{ role }}</option>{% endfor %}
+              </select>
+            </label>
+            {% endif %}
+            <label class="block text-xs font-semibold">Item disponível
+              <select name="asset_id" data-quick-stock data-accepted-types="{{ (ticket.state.get('allowed_asset_types') or ticket.state.get('required_asset_types', [])) | join(',') }}"
+                      required class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                <option value="">{{ 'Selecione' if available_assets else 'Nenhum item disponível' }}</option>
+                {% for item in available_assets %}
+                <option value="{{ item.id }}">{{ item.type_name }} · {{ item.tag_code }} · {{ item.display_name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            {% include "chamados/stock_unavailable.html" %}
+            <label class="block text-xs font-semibold">Quem recebe este item? <span class="font-normal text-slate-500">Pode escolher depois</span>
+              <select name="recipient_registration" data-quick-user="item-registration"
+                      class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                <option value="">Escolha um usuário</option>
+                {% for person in users %}<option value="{{ person.registration }}">{{ person.holder }}</option>{% endfor %}
+              </select>
+            </label>
+            <div class="flex flex-wrap items-center gap-3">
+              <button class="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Adicionar item</button>
+              <button type="button" data-quick-open="/ativos/novo?rapido=true" class="text-xs font-semibold text-blue-700">+ Novo aparelho ou chip</button>
+            </div>
+          </form>
+          </details>
+          {% endif %}
+        </div>
+      </section>
+
+      {% include "chamados/followup.html" %}
+      <details data-quick-contacts-panel class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <summary class="cursor-pointer font-bold text-slate-900">Solicitante, CR e linha</summary>
+        <dl class="mt-3 space-y-1 text-sm text-slate-700">
+          <div><dt class="inline font-medium">Quem abriu o chamado:</dt> <dd class="inline" data-quick-user-summary>{{ ticket.requester_name or 'Em aberto' }}</dd></div>
+          <div><dt class="inline font-medium">CR:</dt> <dd class="inline" data-quick-cr-summary>{{ hierarchy_by_id.get(ticket.hierarchy_id) or 'Em aberto' }}</dd></div>
+          <div><dt class="inline font-medium">Linha:</dt> <dd class="inline" data-quick-line-summary>{{ ticket.state.line_number or 'Sem linha' }}</dd></div>
+        </dl>
+        {% if can_edit %}
+        <form data-quick-contacts action="/chamados/{{ ticket.id }}/contatos" method="post" class="mt-3 space-y-3 border-t border-slate-100 pt-3">
+          <input type="hidden" name="requester_only" value="true" />
+          <label class="block text-xs font-semibold">Quem abriu o chamado?
+            <input name="requester_name" value="{{ ticket.requester_name or '' }}" list="ticket-requesters"
+                   class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+            <datalist id="ticket-requesters">
+              {% for user in users %}<option value="{{ user.holder }}"></option>{% endfor %}
+            </datalist>
+          </label>
+          <div>
+            <div class="flex justify-between"><label for="ticket-line" class="text-xs font-semibold">Linha</label><button type="button" data-quick-open="/chamados/cadastro-linha" class="text-xs font-semibold text-blue-700">+ Nova linha</button></div>
+            <select id="ticket-line" name="line_number" data-quick-line class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+              <option value="">Sem linha</option>
+              {% for line in phone_lines %}<option value="{{ line }}" {% if line == ticket.state.line_number %}selected{% endif %}>{{ line }}</option>{% endfor %}
+            </select>
+          </div>
+          <button class="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">Salvar dados do chamado</button>
+        </form>
+        {% endif %}
+      </details>
+
+      <details class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <summary class="cursor-pointer font-bold text-slate-900">Anexos ({{ ticket.attachments|length }})</summary>
+        <ul class="mt-2 space-y-2 text-sm">
+          {% for file in ticket.attachments %}
+          <li class="flex items-start justify-between gap-2">
+            <a class="break-all text-blue-700" href="/chamados/{{ ticket.id }}/anexos/{{ file.id }}/ver">{{ file.description or file.original_filename }}</a>
+            {% if can_edit %}
+            <form action="/chamados/{{ ticket.id }}/anexos/{{ file.id }}/excluir" method="post" onsubmit="return confirm('Remover este anexo?')">
+              <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" /><button class="text-xs text-rose-700">Remover</button>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% if can_edit %}
+        <form action="/chamados/{{ ticket.id }}/anexos" method="post" enctype="multipart/form-data" class="mt-3 space-y-2">
+          <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+          <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required aria-label="Arquivo" class="block w-full text-xs" />
+          <input name="description" placeholder="Descrição (opcional)" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+          <button class="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">Enviar anexo</button>
+        </form>
+        {% endif %}
+      </details>
+
+      <details class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <summary class="cursor-pointer font-bold text-slate-900">Histórico e detalhes</summary>
+        <p class="mt-2 text-sm text-slate-600">{{ ticket.template_name_snapshot }} · {{ ticket.technician }} · {{ ticket.created_at }}</p>
+        {% if can_edit or ticket.status == 'cancelado' %}
+        <form action="/chamados/{{ ticket.id }}/status" method="post" class="mt-3 space-y-2">
+          <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
+          <label class="block text-xs font-semibold">Situação
+            <select name="status" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
+              {% for status, label in titles.items() %}<option value="{{ status }}" {% if ticket.status == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="block text-xs font-semibold">Observação geral
+            <textarea name="notes" rows="2" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">{{ ticket.notes }}</textarea>
+          </label>
+          <button class="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">Salvar detalhes</button>
+        </form>
+        {% elif ticket.notes %}
+        <p class="mt-2 text-sm text-slate-600">{{ ticket.notes }}</p>
+        {% endif %}
+        <ul class="mt-3 divide-y divide-slate-100 text-sm">
+          {% for event in ticket.state.timeline %}
+          <li class="py-2"><p class="text-xs text-slate-500">{{ event.timestamp }} · {{ event.actor }}</p><p>{{ event.message }}</p></li>
+          {% endfor %}
+        </ul>
+      </details>
+    </aside>
+
     <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       {% if current_phase %}
       <div>
@@ -59,7 +288,7 @@
         <div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
           {% if missing_assets %}<strong>Falta adicionar:</strong> {{ missing_assets | join(', ') }}.{% endif %}
           {% if missing_recipients %}<strong>Falta indicar quem recebe alguns itens.</strong>{% endif %}
-          <a href="#ticket-items" data-open-ticket-items class="font-semibold underline">Ver itens</a>
+          <a href="#ticket-items" {% if missing_assets %}data-open-ticket-items{% endif %} class="font-semibold underline">Ver itens</a>
         </div>
         {% endif %}
       </div>
@@ -201,183 +430,6 @@
       <p class="text-sm text-slate-600">Este atendimento não tem etapas configuradas.</p>
       {% endif %}
     </section>
-
-    <aside class="space-y-3">
-      {% include "chamados/followup.html" %}
-      <details id="ticket-items" class="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-               {% if items_open or missing_assets or missing_recipients %}open{% endif %}>
-        <summary class="cursor-pointer font-bold text-slate-900">Itens do atendimento ({{ ticket.linked_assets|length }})</summary>
-        <div class="mt-3 space-y-3">
-          {% if items_open and (msg or err) %}
-          <p role="status" class="rounded-lg px-2 py-1 text-xs {{ 'bg-rose-50 text-rose-800' if err else 'bg-emerald-50 text-emerald-800' }}">{{ err or msg }}</p>
-          {% endif %}
-          {% if ticket.linked_assets %}
-          <ul class="divide-y divide-slate-100">
-            {% for asset in ticket.linked_assets %}
-            <li class="flex flex-wrap items-start justify-between gap-2 py-2">
-              <div class="min-w-0">
-                <a href="/ativos/{{ asset.asset_id }}" class="break-words text-sm font-semibold text-blue-700">{{ asset.display_name }}</a>
-                <p class="break-words text-xs text-slate-600">{{ asset.type_name }} · {{ asset.tag_code }}</p>
-                {% if asset.recipient %}<p class="mt-1 text-xs font-semibold text-slate-700">Recebe: {{ asset.recipient.holder }}</p>
-                {% elif ticket.state.require_item_recipients %}<p class="mt-1 text-xs font-semibold text-amber-800">Destinatário pendente</p>{% endif %}
-              </div>
-              {% if can_edit %}
-              <form method="post" action="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/desvincular"
-                    hx-post="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/desvincular"
-                    hx-select="#ticket-items" hx-select-oob="#phase-item-requirements, #ticket-followup" hx-target="#ticket-items" hx-swap="outerHTML">
-                <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
-                <button class="text-xs font-semibold text-rose-700" aria-label="Remover {{ asset.display_name }}">Remover</button>
-              </form>
-              {% endif %}
-              {% if can_edit %}
-              <form action="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/destinatario" method="post"
-                    hx-post="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/destinatario"
-                    hx-select="#ticket-items" hx-select-oob="#phase-item-requirements, #ticket-followup"
-                    hx-target="#ticket-items" hx-swap="outerHTML" class="flex w-full items-end gap-2">
-                <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
-                <label class="min-w-0 grow text-xs font-semibold">Quem recebe?
-                  <select name="recipient_registration" data-quick-user="item-registration"
-                          class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-                    <option value="">Escolha um usuário</option>
-                    {% for person in users %}
-                    <option value="{{ person.registration }}" {% if person.registration == asset.recipient_registration %}selected{% endif %}>{{ person.holder }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <button class="rounded-lg border border-blue-200 px-2 py-2 text-xs font-semibold text-blue-700">Salvar</button>
-              </form>
-              {% endif %}
-            </li>
-            {% endfor %}
-          </ul>
-          {% else %}
-          <p class="text-sm text-slate-500">Nenhum item adicionado.</p>
-          {% endif %}
-          {% if can_edit %}
-          <form method="get" action="/chamados/{{ ticket.id }}" hx-get="/chamados/{{ ticket.id }}"
-                hx-target="#ticket-items" hx-select="#ticket-items" hx-swap="outerHTML" class="flex items-end gap-2">
-            <input type="hidden" name="phase" value="{{ view_phase_idx }}" />
-            <input type="hidden" name="itens" value="true" />
-            <label class="min-w-0 grow text-xs font-semibold">Buscar no estoque
-              <input name="asset_q" value="{{ asset_q }}" placeholder="IMEI, ICCID ou modelo"
-                     class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm" />
-            </label>
-            <button class="rounded-lg border border-slate-300 px-2 py-2 text-xs font-semibold">Buscar</button>
-          </form>
-          <form action="/chamados/{{ ticket.id }}/ativos/vincular" method="post"
-                hx-post="/chamados/{{ ticket.id }}/ativos/vincular"
-                hx-select="#ticket-items" hx-select-oob="#phase-item-requirements, #ticket-followup" hx-target="#ticket-items" hx-swap="outerHTML" class="space-y-2">
-            <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
-            {% if asset_roles %}
-            <label class="block text-xs font-semibold">Uso do item
-              <select name="asset_role" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-                {% for role in asset_roles %}<option value="{{ role }}">{{ role }}</option>{% endfor %}
-              </select>
-            </label>
-            {% endif %}
-            <label class="block text-xs font-semibold">Item disponível
-              <select name="asset_id" data-quick-stock data-accepted-types="{{ (ticket.state.get('allowed_asset_types') or ticket.state.get('required_asset_types', [])) | join(',') }}"
-                      required class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-                <option value="">{{ 'Selecione' if available_assets else 'Nenhum item encontrado' }}</option>
-                {% for item in available_assets %}
-                <option value="{{ item.id }}">{{ item.type_name }} · {{ item.tag_code }} · {{ item.display_name }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <label class="block text-xs font-semibold">Quem recebe este item? <span class="font-normal text-slate-500">Pode escolher depois</span>
-              <select name="recipient_registration" data-quick-user="item-registration"
-                      class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-                <option value="">Escolha um usuário</option>
-                {% for person in users %}<option value="{{ person.registration }}">{{ person.holder }}</option>{% endfor %}
-              </select>
-            </label>
-            <div class="flex flex-wrap items-center gap-3">
-              <button class="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Adicionar item</button>
-              <button type="button" data-quick-open="/ativos/novo?rapido=true" class="text-xs font-semibold text-blue-700">+ Novo aparelho ou chip</button>
-            </div>
-          </form>
-          {% endif %}
-        </div>
-      </details>
-
-      <details data-quick-contacts-panel class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <summary class="cursor-pointer font-bold text-slate-900">Pessoa de referência, CR e linha</summary>
-        <dl class="mt-3 space-y-1 text-sm text-slate-700">
-          <div><dt class="inline font-medium">Usuário:</dt> <dd class="inline" data-quick-user-summary>{{ ticket.requester_name or 'Em aberto' }}</dd></div>
-          <div><dt class="inline font-medium">CR:</dt> <dd class="inline" data-quick-cr-summary>{{ hierarchy_by_id.get(ticket.hierarchy_id) or 'Em aberto' }}</dd></div>
-          <div><dt class="inline font-medium">Linha:</dt> <dd class="inline" data-quick-line-summary>{{ ticket.state.line_number or 'Sem linha' }}</dd></div>
-        </dl>
-        {% if can_edit %}
-        <form data-quick-contacts action="/chamados/{{ ticket.id }}/contatos" method="post" class="mt-3 space-y-3 border-t border-slate-100 pt-3">
-          <div>
-            <div class="flex justify-between"><label for="ticket-user" class="text-xs font-semibold">Alterar usuário</label><button type="button" data-quick-open="/ativos/usuarios?rapido=true" class="text-xs font-semibold text-blue-700">+ Novo usuário</button></div>
-            <select id="ticket-user" name="recipient_registration" data-quick-user="registration" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-              <option value="">Manter usuário atual</option>
-              {% for user in users %}<option value="{{ user.registration }}">{{ user.holder }}</option>{% endfor %}
-            </select>
-          </div>
-          <div>
-            <div class="flex justify-between"><label for="ticket-line" class="text-xs font-semibold">Linha</label><button type="button" data-quick-open="/chamados/cadastro-linha" class="text-xs font-semibold text-blue-700">+ Nova linha</button></div>
-            <select id="ticket-line" name="line_number" data-quick-line class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-              <option value="">Sem linha</option>
-              {% for line in phone_lines %}<option value="{{ line }}" {% if line == ticket.state.line_number %}selected{% endif %}>{{ line }}</option>{% endfor %}
-            </select>
-          </div>
-          <button class="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">Salvar usuário e linha</button>
-        </form>
-        {% endif %}
-      </details>
-
-      <details class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <summary class="cursor-pointer font-bold text-slate-900">Anexos ({{ ticket.attachments|length }})</summary>
-        <ul class="mt-2 space-y-2 text-sm">
-          {% for file in ticket.attachments %}
-          <li class="flex items-start justify-between gap-2">
-            <a class="break-all text-blue-700" href="/chamados/{{ ticket.id }}/anexos/{{ file.id }}/ver">{{ file.description or file.original_filename }}</a>
-            {% if can_edit %}
-            <form action="/chamados/{{ ticket.id }}/anexos/{{ file.id }}/excluir" method="post" onsubmit="return confirm('Remover este anexo?')">
-              <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" /><button class="text-xs text-rose-700">Remover</button>
-            </form>
-            {% endif %}
-          </li>
-          {% endfor %}
-        </ul>
-        {% if can_edit %}
-        <form action="/chamados/{{ ticket.id }}/anexos" method="post" enctype="multipart/form-data" class="mt-3 space-y-2">
-          <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
-          <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required aria-label="Arquivo" class="block w-full text-xs" />
-          <input name="description" placeholder="Descrição (opcional)" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-sm" />
-          <button class="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">Enviar anexo</button>
-        </form>
-        {% endif %}
-      </details>
-
-      <details class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <summary class="cursor-pointer font-bold text-slate-900">Histórico e detalhes</summary>
-        <p class="mt-2 text-sm text-slate-600">{{ ticket.template_name_snapshot }} · {{ ticket.technician }} · {{ ticket.created_at }}</p>
-        {% if can_edit or ticket.status == 'cancelado' %}
-        <form action="/chamados/{{ ticket.id }}/status" method="post" class="mt-3 space-y-2">
-          <input type="hidden" name="phase_idx" value="{{ view_phase_idx }}" />
-          <label class="block text-xs font-semibold">Situação
-            <select name="status" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">
-              {% for status, label in titles.items() %}<option value="{{ status }}" {% if ticket.status == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-          </label>
-          <label class="block text-xs font-semibold">Observação geral
-            <textarea name="notes" rows="2" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-sm">{{ ticket.notes }}</textarea>
-          </label>
-          <button class="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">Salvar detalhes</button>
-        </form>
-        {% elif ticket.notes %}
-        <p class="mt-2 text-sm text-slate-600">{{ ticket.notes }}</p>
-        {% endif %}
-        <ul class="mt-3 divide-y divide-slate-100 text-sm">
-          {% for event in ticket.state.timeline %}
-          <li class="py-2"><p class="text-xs text-slate-500">{{ event.timestamp }} · {{ event.actor }}</p><p>{{ event.message }}</p></li>
-          {% endfor %}
-        </ul>
-      </details>
-    </aside>
   </div>
 </div>
 {% if can_edit %}
