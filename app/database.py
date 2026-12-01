@@ -842,14 +842,14 @@ def _install_item_delivery_model(conn: sqlite3.Connection) -> None:
 
 
 def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
-    """Roteiro real da equipe: entrega de aparelho + chip com envio pelos Correios.
-    Cada etapa é também a situação do chamado: Coletando informações > Preparando ativos >
-    Preparando envio > Enviado. Só termina quando o kit chega na pessoa."""
-    marker = "kit_shipping_model_v1"
+    """Roteiros reais da equipe (Manual Sapore, 26/11/2026): entrega de aparelho + chip e envio de modem.
+    Cada etapa é também a situação do chamado. Senhas de modem e PIN padrão NÃO ficam aqui
+    (este arquivo vai para o Git): ficam com o time de Telecom."""
+    marker = "roteiros_sapore_v2"
     if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (marker,)).fetchone():
         return
     ts = now_iso()
-    phone_type, sim_type = "celular-corporativo", "chip-sim-linha"
+    phone_type, sim_type, modem_type = "celular-corporativo", "chip-sim-linha", "modem-roteador"
 
     # Nº do aparelho (numeração interna, ex.: 93) no cadastro de celulares
     row = conn.execute("SELECT fields_schema FROM entity_types WHERE slug = ?", (phone_type,)).fetchone()
@@ -863,106 +863,236 @@ def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
             conn.execute("UPDATE entity_types SET fields_schema = ?, updated_at = ? WHERE slug = ?",
                          (json.dumps(fields, ensure_ascii=False), ts, phone_type))
 
-    existing = {r["slug"] for r in conn.execute("SELECT slug FROM entity_types")}
-    if {phone_type, sim_type} <= existing:
-        def task(key, label, tip=""):
-            return {"id": key, "label": label, "required": True, "tip": tip}
+    def task(key, label, tip="", required=True):
+        return {"id": key, "label": label, "required": required, "tip": tip}
 
-        structure = {
-            "expected_asset_roles": ["Principal"],
-            "required_asset_types": [phone_type, sim_type],
-            "allowed_asset_types": [phone_type, sim_type],
-            "require_item_recipients": True,
-            "phases": [
-                {
-                    "id": "coletando_informacoes",
-                    "title": "Coletando informações",
-                    "description": "Confira a aprovação e os dados de quem vai receber o kit.",
-                    "help_text": ("Só siga com a S.C.I anexada no chamado, assinada e aprovada pela diretoria da "
-                                  "regional da localidade da pessoa ou pelo Júnior Feltrin. Vale aprovação por e-mail."),
-                    "tasks": [
-                        task("sci_anexada", "S.C.I anexada no chamado e assinada"),
-                        task("aprovacao_conferida", "Aprovação conferida",
-                             "Diretoria da regional da pessoa ou Júnior Feltrin. Pode ser por e-mail."),
-                        task("dados_confirmados", "Dados confirmados com o solicitante",
-                             "Nome completo, e-mail, CR, matrícula e endereço para entrega."),
-                    ],
-                    "fields": [
-                        {"key": "aprovado_por", "label": "Quem aprovou", "field_type": "select", "required": True,
-                         "options": ["Diretoria da regional", "Júnior Feltrin"]},
-                        {"key": "forma_aprovacao", "label": "Como foi aprovado", "field_type": "select", "required": True,
-                         "options": ["S.C.I assinada", "E-mail"]},
-                        {"key": "responsavel_kit", "label": "Responsável pelo kit (quem recebe)",
-                         "field_type": "person", "required": True},
-                    ],
-                    "rules": [],
-                },
-                {
-                    "id": "preparando_ativos",
-                    "title": "Preparando ativos",
-                    "description": "Separe o aparelho, a linha e um chip virgem e deixe tudo configurado.",
-                    "help_text": ("Em Aparelhos e chips: adicione o aparelho pelo Nº ou pelo IMEI, escolha o chip "
-                                  "virgem pelo ICCID e, dentro do chip, a linha."),
-                    "requires_items": True,
-                    "tasks": [
-                        task("escolher_aparelho", "Escolher o aparelho", "Procure pelo Nº do aparelho (ex.: 93) ou pelo IMEI."),
-                        task("escolher_linha_chip", "Escolher a linha e um chip virgem"),
-                        task("vincular_operadora", "Vincular a linha ao ICCID no sistema da operadora",
-                             "O passo a passo desse sistema será adicionado aqui."),
-                        task("configurar_aparelho", "Configurar o aparelho conforme o passo a passo",
-                             "O passo a passo de configuração será adicionado aqui."),
-                        task("chip_no_aparelho", "Colocar o chip com a linha no aparelho"),
-                    ],
-                    "fields": [
-                        {"key": "senha_aparelho", "label": "Senha do aparelho", "field_type": "text", "required": True,
-                         "placeholder": "Vai na etiqueta da caixa"},
-                    ],
-                    "rules": [],
-                },
-                {
-                    "id": "preparando_envio",
-                    "title": "Preparando envio",
-                    "description": "Etiquete, registre no SGTC, empacote e poste.",
-                    "help_text": "O envelope do chip vai junto no kit, mesmo com o chip já dentro do aparelho.",
-                    "show_labels": True,
-                    "tasks": [
-                        task("etiqueta_envelope", "Etiquetar o envelope do chip (linha e CR)"),
-                        task("etiqueta_caixa", "Etiquetar a caixa com a senha do aparelho"),
-                        task("etiqueta_kit", "Etiqueta do kit: responsável, linha, CR e nº do chamado"),
-                        task("vincular_sgtc", "Vincular tudo no SGTC"),
-                        task("empacotar", "Empacotar devidamente"),
-                        task("nota_transferencia", "Fazer a nota de transferência"),
-                        task("postar_pac", "Postar nos Correios via PAC"),
-                    ],
-                    "fields": [
-                        {"key": "nota_transferencia", "label": "Nº da nota de transferência", "field_type": "text",
-                         "required": True},
-                        {"key": "codigo_rastreio", "label": "Código de rastreio", "field_type": "text",
-                         "required": True, "placeholder": "Ex.: AB123456789BR"},
-                    ],
-                    "rules": [],
-                },
-                {
-                    "id": "enviado",
-                    "title": "Enviado",
-                    "description": "Acompanhe o rastreio. O chamado só termina quando o kit chega na pessoa.",
-                    "tasks": [task("kit_recebido", "Kit recebido pelo responsável",
-                                   "Confira no rastreio ou com a pessoa.")],
-                    "fields": [{"key": "data_recebimento", "label": "Data em que chegou", "field_type": "date",
-                                "required": False}],
-                    "rules": [{
-                        "id": "entrega_kit_envio", "trigger": "on_phase_complete", "target_asset_role": "ALL",
-                        "action_type": "update_asset", "set_status": "em_uso", "movement_type": "Entrega",
-                        "movement_note": "Kit recebido pelo responsável (envio pelos Correios).",
-                    }],
-                },
+    def person_phase(extra_tasks, extra_fields, help_text):
+        return {
+            "id": "coletando_informacoes",
+            "title": "Coletando informações",
+            "description": "Só avança com a aprovação e todos os dados de quem recebe preenchidos.",
+            "help_text": help_text,
+            "tasks": extra_tasks + [
+                task("dados_confirmados", "Dados do responsável completos",
+                     "Nome completo, cargo, matrícula, CR, e-mail e endereço de entrega. "
+                     "Falta algo? Edite o cadastro da pessoa."),
             ],
+            "fields": extra_fields + [
+                {"key": "responsavel_kit", "label": "Responsável (quem recebe)", "field_type": "person",
+                 "required": True},
+            ],
+            "rules": [],
         }
-        conn.execute("""
-            INSERT INTO ticket_templates
-            (slug, name, category, description, icon, structure_json, is_active, sort_order, created_at, updated_at)
-            VALUES ('kit-aparelho-chip-envio', ?, 'Telefonia & Internet', ?, 'smartphone', ?, 1, -10, ?, ?)
-            ON CONFLICT(slug) DO NOTHING
-        """, ("Entrega de aparelho + chip", "Da S.C.I aprovada até o kit chegar na pessoa, com envio pelos Correios.",
-              json.dumps(structure, ensure_ascii=False), ts, ts))
+
+    closing = ("{item} foi enviado no endereço informado via Teams. Por gentileza, aguardar o prazo de 48 horas "
+               "para o código de rastreio; após o prazo, entrar em contato para informarmos o código e assim "
+               "acompanhar o objeto. Caso necessário, retirar nas agências dos Correios. "
+               "Dúvidas, estou disponível via Teams.")
+
+    def shipping_phases(item_label, extra_sgtc_tasks):
+        return [
+            {
+                "id": "preparando_envio",
+                "title": "Preparando envio",
+                "description": "Registre no SGTC, etiquete, emita a NF de simples remessa e entregue ao Malote.",
+                "help_text": ("Desde 08/06/2026 todo celular ou modem vai com NF de simples remessa entre unidades. "
+                              "Gere no APOIO UNI e envie o formulário e a NF de compra/comodato ao Luiz Gustavo Alves "
+                              "(Faturamento). Assunto: FORMULÁRIO - NOTA FISCAL - SIMPLES REMESSA ENTRE UNIDADES - "
+                              "CR [nº] - [unidade] - [qtd] APARELHO(S)."),
+                "show_labels": True,
+                "tasks": extra_sgtc_tasks + [
+                    task("etiquetas", "Colar as etiquetas", "Use o botão Imprimir etiquetas acima."),
+                    task("embalar", "Embalar"),
+                    task("nf_remessa", "NF de simples remessa gerada (APOIO UNI) e conferida",
+                         "Cópia: Laércio, Daniela, sapore@telegestao.com.br, TI Suporte Internet, "
+                         "Lista_Faturamento, Lista_Fiscal e Márcia Reis."),
+                    task("nf_na_caixa", "NF dentro da caixa e etiqueta de endereçamento colada"),
+                    task("malote", "Entregue ao Malote para postagem nos Correios",
+                         "malote.campinas@sapore.com.br"),
+                    task("nf_no_chamado", "NF anexada ao chamado no Qualitor"),
+                ],
+                "fields": [
+                    {"key": "nf_simples_remessa", "label": "Nº da NF de simples remessa", "field_type": "text",
+                     "required": True},
+                ],
+                "rules": [],
+            },
+            {
+                "id": "enviado",
+                "title": "Enviado",
+                "description": "O chamado só termina aqui quando o envio chega em quem recebe.",
+                "help_text": "O código de rastreio costuma chegar em até 48 horas depois da postagem.",
+                "closing_text": closing.format(item=item_label),
+                "tasks": [
+                    task("encerrado_qualitor", "Encerrar o chamado no Qualitor com o texto padrão",
+                         "Use o botão Copiar texto padrão."),
+                    task("recebido", "Recebido pelo responsável", "Confira no rastreio ou com a pessoa."),
+                ],
+                "fields": [
+                    {"key": "codigo_rastreio", "label": "Código de rastreio", "field_type": "text",
+                     "required": False, "placeholder": "Ex.: AB123456789BR"},
+                    {"key": "data_recebimento", "label": "Data em que chegou", "field_type": "date",
+                     "required": False},
+                ],
+                "rules": [{
+                    "id": "entrega_envio", "trigger": "on_phase_complete", "target_asset_role": "ALL",
+                    "action_type": "update_asset", "set_status": "em_uso", "movement_type": "Entrega",
+                    "movement_note": "Recebido pelo responsável (envio pelos Correios).",
+                }],
+            },
+        ]
+
+    approval_help = ("Novo aparelho: SCI assinada por Diretor, Gerente ou Supervisor Regional, ou e-mail do Júnior "
+                     "Feltrin. Perda, roubo ou furto: SC assinada pelo diretor + SCI (ou e-mail do Júnior Feltrin). "
+                     "Inauguração: memorando de abertura com quantidade e valor cheio do celular. "
+                     "Pode receber: gerência, diretoria, supervisão e técnico de segurança do trabalho volante; "
+                     "fora disso, consulte o Laércio.")
+    sgtc_link = task("sgtc_vinculo", "SGTC: vincular linha e aparelho ao responsável",
+                     "Tire a linha do ESTOQUE TI. Informe nome completo, matrícula, RG, e-mail, CR, "
+                     "nº do chamado e data. Uma linha/aparelho tem um único usuário.")
+    term = task("termo", "SGTC: emitir o termo de responsabilidade (IMEI, linha e chip)",
+                "Vai para assinatura online (15 dias). Pode enviar sem esperar a assinatura, mas cobre se vencer.")
+
+    kit = {
+        "expected_asset_roles": ["Principal"],
+        "required_asset_types": [phone_type, sim_type],
+        "allowed_asset_types": [phone_type, sim_type],
+        "require_item_recipients": True,
+        "phases": [
+            person_phase(
+                [
+                    task("aprovacao_anexada", "Aprovação anexada no chamado (Qualitor)"),
+                    task("cargo_elegivel", "Cargo elegível conferido",
+                         "Gerência, diretoria, supervisão ou técnico de segurança do trabalho volante. "
+                         "Peça evidência do cargo."),
+                    task("precisa_mesmo", "Confirmado que precisa mesmo",
+                         "A unidade já tem celular? Por que precisa de outro? Tudo é custo."),
+                ],
+                [
+                    {"key": "motivo", "label": "Motivo do pedido", "field_type": "select", "required": True,
+                     "options": ["Novo aparelho para colaborador", "Perda, roubo ou furto", "Inauguração de unidade"]},
+                    {"key": "aprovacao", "label": "Aprovação", "field_type": "select", "required": True,
+                     "options": ["SCI (Diretor, Gerente ou Supervisor Regional)", "E-mail do Júnior Feltrin",
+                                 "SC do diretor + SCI", "Memorando de abertura"]},
+                ],
+                approval_help,
+            ),
+            {
+                "id": "configurando_ativos",
+                "title": "Configurando ativos",
+                "description": "Aparelho, chip e linha prontos, configurados e testados.",
+                "help_text": ("Em Aparelhos e chips: adicione o aparelho pelo Nº ou IMEI, escolha o chip pelo ICCID "
+                              "e, dentro do chip, a linha. Usuário já tem linha? Use a linha atual."),
+                "requires_items": True,
+                "tasks": [
+                    task("escolher_aparelho", "Escolher o aparelho", "Procure pelo Nº do aparelho (ex.: 93) ou pelo IMEI."),
+                    task("escolher_chip", "Escolher um chip virgem (se o usuário não tiver)",
+                         "Chip virgem fica só no estoque da Telegestão.", required=False),
+                    task("escolher_linha", "Escolher uma linha de estoque (CR 1601)"),
+                    task("linha_desbloqueada", "Linha sem bloqueio no MVE e no Vivo Gestão",
+                         "Confira antes de colocar a linha no chip."),
+                    task("ativar_linha", "Ativar a linha no chip pelo MVE e atualizar a planilha de chips (coluna SIM)"),
+                    task("chip_no_celular", "Colocar o chip no celular"),
+                    task("navita", "Navita EMM: renomear e mover para o grupo do cargo",
+                         "Ao ligar, cai em \"Aparelho em Estoque\". No app Navita renomeie com o nome do usuário; "
+                         "no painel mova para Gerência ou Diretoria."),
+                    task("apps", "Play Store com o e-mail sapore.telecom1 e apps instalados",
+                         "WhatsApp, Teams, Outlook etc."),
+                    task("pin", "Definir o PIN padrão de desbloqueio por último",
+                         "PIN com o time de Telecom. Oriente o usuário a não alterar PIN nem e-mail."),
+                    task("testar_internet", "Testar a internet"),
+                ],
+                "fields": [
+                    {"key": "senha_aparelho", "label": "Senha (PIN) do aparelho", "field_type": "text",
+                     "required": True, "placeholder": "Vai na etiqueta da caixa"},
+                ],
+                "rules": [],
+            },
+            *shipping_phases("O aparelho celular", [
+                sgtc_link,
+                task("planilha_imei", "IMEI na planilha de IMEIs e no controle de saída de estoque",
+                     "SharePoint › Sapore › Atendimento › 11 – Controle de inventário."),
+                term,
+            ]),
+        ],
+    }
+
+    modem = {
+        "expected_asset_roles": ["Principal"],
+        "required_asset_types": [modem_type, sim_type],
+        "allowed_asset_types": [modem_type, sim_type],
+        "require_item_recipients": True,
+        "phases": [
+            person_phase(
+                [task("aprovacao_anexada", "Pedido e aprovação no chamado (Qualitor)")],
+                [{"key": "modelo_modem", "label": "Modelo do modem", "field_type": "select", "required": True,
+                  "options": ["Vivo Box", "Claro Box ZTE MF293N", "FWA Vivo Huawei"]}],
+                "Confirme quem fica com o roteador e o CR que está pedindo no chamado.",
+            ),
+            {
+                "id": "cadastrando",
+                "title": "Cadastrando",
+                "description": "Planilhas e SGTC antes de configurar.",
+                "help_text": "Primeiro passo: preencher/cadastrar os ativos nas planilhas e no SGTC.",
+                "requires_items": True,
+                "tasks": [
+                    task("planilha_box", "Preencher a planilha de controle Vivo BOX e linhas móveis"),
+                    task("sgtc_usuario", "SGTC: verificar se o usuário está cadastrado"),
+                    task("sgtc_roteador", "SGTC: cadastrar o roteador (se ainda não estiver)",
+                         "Modelo; tipo Roteador; data de aquisição da nota enviada pela Dani; modalidade Comodato; "
+                         "valor conforme a nota fiscal; unidade = CR do chamado; nº de série = IMEI do roteador."),
+                    task("sgtc_vinculo", "SGTC: criar o vínculo com o usuário",
+                         "Usuário = responsável pelo roteador; telefone = número da linha; aparelho = pesquise pelo "
+                         "IMEI; observação = Chamado (nº); centro de custo = CR do lugar."),
+                    task("linha_desbloqueada", "Linha de Box sem bloqueio no MVE e no Vivo Gestão"),
+                ],
+                "fields": [],
+                "rules": [],
+            },
+            {
+                "id": "configurando_modem",
+                "title": "Configurando modem",
+                "description": "Chip no modem, rede Sapore configurada e velocidade testada.",
+                "help_text": ("Vivo Box: 192.168.1.1, cabo na 1ª porta, aba WiFi com SSID \"Sapore\" + senha padrão; "
+                              "em System › Connect Reset desabilite. "
+                              "Claro Box ZTE MF293N: 192.168.0.1, cabo na LAN 1, login embaixo do modem (só 4 tentativas). "
+                              "FWA Vivo Huawei: http://192.168.8.1 no Edge ou Chrome, cabo direto no PC; "
+                              "mantenha o nome da rede e troque só a senha. Senhas com o time de Telecom."),
+                "tasks": [
+                    task("chip_no_modem", "Colocar o chip no modem"),
+                    task("acessar_modem", "Acessar a página do modem como administrador"),
+                    task("wifi", "Rede Wi-Fi \"Sapore\" com a senha padrão"),
+                    task("testar_velocidade", "Testar a velocidade"),
+                    task("na_caixa", "Colocar tudo dentro da caixa"),
+                ],
+                "fields": [],
+                "rules": [],
+            },
+            *shipping_phases("O Vivo Box", [
+                task("termo", "SGTC: emitir o termo de responsabilidade (se exigido)", required=False),
+            ]),
+        ],
+    }
+
+    models = [
+        ("kit-aparelho-chip-envio", "Entrega de aparelho + chip",
+         "Da aprovação até o celular chegar em quem recebe, com envio pelos Correios.", kit, -10),
+        ("envio-modem-roteador", "Envio de modem / roteador",
+         "Vivo Box, Claro Box ou FWA: cadastro, configuração e envio pelos Correios.", modem, -9),
+    ]
+    existing = {r["slug"] for r in conn.execute("SELECT slug FROM entity_types")}
+    for slug, name, description, structure, order in models:
+        if not set(structure["allowed_asset_types"]) <= existing:
+            continue
+        body = json.dumps(structure, ensure_ascii=False)
+        if conn.execute("SELECT 1 FROM ticket_templates WHERE slug = ?", (slug,)).fetchone():
+            # Chamados já abertos guardam a própria cópia do roteiro; só os novos usam esta versão.
+            conn.execute("UPDATE ticket_templates SET name = ?, description = ?, structure_json = ?, updated_at = ? "
+                         "WHERE slug = ?", (name, description, body, ts, slug))
+        else:
+            conn.execute("""
+                INSERT INTO ticket_templates
+                (slug, name, category, description, icon, structure_json, is_active, sort_order, created_at, updated_at)
+                VALUES (?, ?, 'Telefonia & Internet', ?, 'smartphone', ?, 1, ?, ?, ?)
+            """, (slug, name, description, body, order, ts, ts))
     conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (marker, ts))

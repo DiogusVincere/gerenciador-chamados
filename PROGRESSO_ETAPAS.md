@@ -345,3 +345,17 @@
 - Rastreio: o código aparece no chamado com o botão "Copiar código e abrir os Correios". A API oficial (Rastro) exige contrato com os Correios e chave de acesso CWS, e só rastreia objetos desse contrato. A atualização automática depende dessa confirmação.
 - Pendentes do usuário: o passo a passo de configuração do aparelho, o passo a passo do sistema da operadora (vínculo da linha ao ICCID), o IMEI/numeração dos aparelhos e dados cadastrais que possam faltar.
 - Testes: 18 passaram, incluindo `test_kit_shipping_flow_from_sci_to_arrival`.
+
+### Roteiros pelo Manual Sapore (26/11/2026) e passo a passo de modem
+
+- A migração `roteiros_sapore_v2` em `_install_kit_shipping_model` (app/database.py) atualiza o roteiro **Entrega de aparelho + chip** e cria o roteiro **Envio de modem / roteador**. Chamados já abertos mantêm a cópia antiga do roteiro.
+- **Aparelho + chip** tem 4 etapas:
+  1. **Coletando informações**: motivo e aprovação (SCI, e-mail do Júnior Feltrin, SC+SCI ou memorando), cargo elegível, "precisa mesmo?" e responsável.
+  2. **Configurando ativos**: aparelho, chip virgem, linha de estoque (CR 1601), bloqueio no MVE e no Vivo Gestão, ativação no MVE, chip no celular, Navita EMM, apps, PIN por último e teste de internet.
+  3. **Preparando envio**: vínculo no SGTC, planilha de IMEI, termo de responsabilidade, etiquetas, embalar, NF de simples remessa (APOIO UNI), NF na caixa, Malote e NF anexada no Qualitor.
+  4. **Enviado**: texto padrão de encerramento com botão de copiar, rastreio opcional e recebimento.
+- **Modem** tem 5 etapas: Coletando informações (com o modelo do modem), Cadastrando (planilha Vivo BOX e SGTC: usuário, roteador e vínculo), Configurando modem (endereços de Vivo Box, Claro ZTE e FWA Huawei), Preparando envio e Enviado.
+- A coleta só termina com o cadastro do responsável completo: cargo, e-mail, endereço e CR. Pessoas ganharam o campo "Cargo".
+- Nova marcação de etapa `closing_text` (texto padrão + botão Copiar). As etiquetas ganharam a de endereçamento, e a etiqueta de senha só aparece em roteiros que têm senha.
+- Segurança: senhas de modem e PIN padrão não ficam no código nem no Git, ficam com o time de Telecom. Um teste garante isso.
+- Testes: 19 passaram.

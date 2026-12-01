@@ -37,6 +37,7 @@ def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, An
                 "help_text": ph.get("help_text", ""),
                 "requires_items": bool(ph.get("requires_items")),
                 "show_labels": bool(ph.get("show_labels")),
+                "closing_text": ph.get("closing_text", ""),
                 "status": "em_andamento" if idx == 0 else "pendente",
                 "completed_at": "",
                 "completed_by": "",
@@ -800,6 +801,21 @@ def complete_phase_and_advance(
         validation_errors = validate_phase_completion(ph)
         if validation_errors:
             return {"ok": False, "errors": validation_errors, "rule_logs": []}
+
+        # Coletando informações: só sai daqui com o cadastro de quem recebe completo
+        for field in ph.get("fields", []):
+            value = str(ph.get("field_values", {}).get(field["key"]) or "").strip()
+            if field.get("field_type") != "person" or not value:
+                continue
+            person = get_registered_user(conn, value)
+            if not person:
+                return {"ok": False, "errors": ["Escolha uma pessoa cadastrada."], "rule_logs": []}
+            needed = {"cargo": person.get("role"), "e-mail": person.get("email"),
+                      "endereço de entrega": person.get("address"), "CR": person.get("hierarchy_id")}
+            gaps = [label for label, item in needed.items() if not item]
+            if gaps:
+                return {"ok": False, "rule_logs": [], "errors": [
+                    f"Falta no cadastro de {person['name']}: {', '.join(gaps)}. Edite o cadastro da pessoa e tente de novo."]}
 
         required_types = set(state.get("required_asset_types", []))
         is_delivery = any((rule.get("movement_type") or "").strip().casefold() == "entrega" for rule in ph.get("rules", []))

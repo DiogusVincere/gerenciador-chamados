@@ -369,7 +369,7 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest("[data-copy-code]");
   if (!link) return;
   navigator.clipboard?.writeText(link.dataset.copyCode).catch(() => {});
-  showToast("Código copiado. Cole no site dos Correios.", "info");
+  showToast(link.dataset.copyMsg || "Código copiado. Cole no site dos Correios.", "info");
 });
 
 /* Campo "pessoa": mostra os dados cadastrais de quem foi escolhido. */
@@ -382,7 +382,7 @@ function renderPersonCards() {
     if (!card) return;
     card.innerHTML = "";
     if (!option?.value) return;
-    const rows = [["Nome", option.dataset.name], ["Matrícula", option.value], ["CR", option.dataset.cr],
+    const rows = [["Nome", option.dataset.name], ["Cargo", option.dataset.role], ["Matrícula", option.value], ["CR", option.dataset.cr],
                   ["E-mail", option.dataset.email], ["Endereço", option.dataset.address]];
     rows.forEach(([label, value]) => {
       const row = document.createElement("div");
