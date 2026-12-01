@@ -155,7 +155,8 @@ function initTicketQuickRegistration() {
       const itemSelect = itemTemplate?.content.querySelector("[data-quick-user=item-registration]");
       if (itemSelect) setOption(itemSelect, result.registration, result.holder, false);
       if (targetId) {
-        showFeedback("Usuário selecionado. Clique em Salvar item.");
+        document.getElementById(targetId)?.dispatchEvent(new Event("change", { bubbles: true }));
+        showFeedback("Pessoa cadastrada e escolhida.");
       } else {
         const phaseUser = document.querySelector("[data-quick-phase-user]:not(:disabled)");
         if (phaseUser && !phaseUser.value) phaseUser.value = result.holder;
@@ -172,7 +173,8 @@ function initTicketQuickRegistration() {
         setOption(select, result.number, result.number, select.id === targetId);
       });
       if (targetId) {
-        showFeedback("Linha selecionada. Clique em Salvar item.");
+        document.getElementById(targetId)?.dispatchEvent(new Event("change", { bubbles: true }));
+        showFeedback("Linha cadastrada e escolhida.");
       } else {
         document.querySelectorAll("[data-quick-line]").forEach((select) => setOption(select, result.number, result.number));
         const phaseLine = document.querySelector("[data-quick-phase-line]:not(:disabled)");
@@ -231,15 +233,57 @@ function initTicketQuickRegistration() {
   });
 }
 
+/* Resumo do chamado: guarda os valores antes de atualizar e destaca o que mudou. */
+function snapshotSummary() {
+  const values = {};
+  document.querySelectorAll("#ticket-followup [data-k]").forEach((el) => { values[el.dataset.k] = el.textContent.trim(); });
+  return values;
+}
+
+function flashSummaryChanges(before) {
+  if (!before) return;
+  document.querySelectorAll("#ticket-followup [data-k]").forEach((el) => {
+    if (before[el.dataset.k] === el.textContent.trim()) return;
+    el.classList.remove("resumo-flash");
+    void el.offsetWidth;
+    el.classList.add("resumo-flash");
+  });
+}
+
 function updateTicketFollowup(html) {
   const panel = document.getElementById("ticket-followup");
   const updated = new DOMParser().parseFromString(html, "text/html").getElementById("ticket-followup");
-  if (panel && updated) panel.replaceWith(updated);
+  if (!panel || !updated) return;
+  const before = snapshotSummary();
+  panel.replaceWith(updated);
+  flashSummaryChanges(before);
 }
+
+let summaryBeforeRequest;
+document.addEventListener("htmx:beforeRequest", () => { summaryBeforeRequest = snapshotSummary(); });
+document.addEventListener("htmx:afterSettle", () => { flashSummaryChanges(summaryBeforeRequest); summaryBeforeRequest = undefined; });
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy-summary]");
+  if (!button) return;
+  const text = button.closest("#ticket-followup").querySelector("[data-summary-text]").value
+    .replace(/\n{3,}/g, "\n\n").trim();
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Pela rede local (http) o navegador bloqueia a área de transferência; usa o método antigo.
+    const area = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  showToast("Resumo copiado! Cole no sistema da empresa.");
+});
 
 function initTicketChecklist() {
   const form = document.querySelector("[data-checklist-url]");
-  const status = form?.querySelector("[data-checklist-status]");
+  const status = form && document.querySelector("[data-checklist-status]");
   if (!status) return;
 
   const tasks = [...form.querySelectorAll("[name=checked_tasks]")];
@@ -248,15 +292,19 @@ function initTicketChecklist() {
   let failed = false;
   let timer;
   let submitted = false;
+  let touched = false;
 
   function updateStatus() {
     const checked = tasks.filter((task) => task.checked).length;
     status.textContent = pending || timer ? "Salvando…" : failed
-      ? "Use Salvar para continuar depois para gravar as alterações."
-      : tasks.length ? `${checked} de ${tasks.length} tarefas marcadas` : "Dados salvos.";
+      ? "⚠ Não salvou. Confira a conexão."
+      : touched ? "✓ Salvo automaticamente" : "";
+    status.classList.toggle("text-rose-700", failed && !pending && !timer);
   }
 
   function enqueue(run) {
+    touched = true;
+    failed = false;
     pending += 1;
     updateStatus();
     queue = queue.then(async () => {
@@ -316,7 +364,44 @@ function initTicketChecklist() {
   updateStatus();
 }
 
+/* Rastreio: copia o código antes de abrir o site dos Correios. */
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("[data-copy-code]");
+  if (!link) return;
+  navigator.clipboard?.writeText(link.dataset.copyCode).catch(() => {});
+  showToast("Código copiado. Cole no site dos Correios.", "info");
+});
+
+/* Campo "pessoa": mostra os dados cadastrais de quem foi escolhido. */
+function renderPersonCards() {
+  document.querySelectorAll("select[data-person-field]").forEach((select) => {
+    const wrap = select.closest("div").parentElement;
+    const card = wrap.querySelector("[data-person-card]");
+    const edit = wrap.querySelector("[data-person-edit]");
+    const option = select.selectedOptions[0];
+    if (!card) return;
+    card.innerHTML = "";
+    if (!option?.value) return;
+    const rows = [["Nome", option.dataset.name], ["Matrícula", option.value], ["CR", option.dataset.cr],
+                  ["E-mail", option.dataset.email], ["Endereço", option.dataset.address]];
+    rows.forEach(([label, value]) => {
+      const row = document.createElement("div");
+      row.innerHTML = `<dt class="inline text-slate-500"></dt> <dd class="inline font-semibold"></dd>`;
+      row.querySelector("dt").textContent = label + ":";
+      const dd = row.querySelector("dd");
+      dd.textContent = value || "falta preencher";
+      if (!value) dd.className = "inline font-semibold text-amber-700";
+      card.appendChild(row);
+    });
+    if (edit) edit.href = `/ativos/usuarios?matricula=${encodeURIComponent(option.value)}`;
+  });
+}
+document.addEventListener("change", (event) => {
+  if (event.target.matches("select[data-person-field]")) renderPersonCards();
+});
+
 document.addEventListener("DOMContentLoaded", () => {
+  renderPersonCards();
   initSortableLists();
   initTicketQuickRegistration();
   initTicketChecklist();

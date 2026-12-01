@@ -1,3 +1,4 @@
+import json
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -231,6 +232,8 @@ def executar_chamado_detail(
 
     # Busca de ativos para o modal/seletor de vínculo múltiplo
     available, unavailable = ativos_service.stock_for_ticket(asset_q, service.accepted_asset_types(ticket["state"]))
+    chip_types = {t["slug"] for t in config_service.list_entity_types() if any(f["key"] == "iccid" for f in t["fields"])}
+    available_chips = [item for item in ativos_service.stock_for_ticket(asset_q, [])[0] if item["type_slug"] in chip_types]
     users = ativos_service.list_users()
     holder_fields = set()
     location_fields = set()
@@ -267,7 +270,9 @@ def executar_chamado_detail(
         (rule.get("movement_type") or "").casefold() == "entrega" for rule in current_phase["rules"]
     ))
     missing = []
-    if editable_phase and (is_delivery or required_types):
+    staged = any(phase.get("requires_items") for phase in phases)
+    needs_items = is_delivery or (current_phase or {}).get("requires_items") or (required_types and not staged)
+    if editable_phase and needs_items:
         if required_types:
             types = config_service.list_entity_types()
             names = {item["slug"]: item["name"] for item in types}
@@ -298,6 +303,7 @@ def executar_chamado_detail(
             hierarchy_nodes=hierarchy_nodes,
             hierarchy_by_id=hierarchy_by_id,
             available_assets=available,
+            available_chips=available_chips,
             unavailable_assets=unavailable,
             users=users,
             phone_lines=service.list_phone_lines(),
@@ -357,6 +363,42 @@ def vincular_destinatario(request: Request, ticket_id: int, asset_id: int,
     except ValueError as exc:
         return _redirect(url, err=str(exc))
     return _redirect(url, msg="Dados do item salvos.")
+
+
+@router.get("/{ticket_id}/etiquetas", response_class=HTMLResponse)
+def etiquetas_do_kit(request: Request, ticket_id: int):
+    """Etiquetas prontas: envelope do chip (linha e CR), caixa (senha) e kit (responsável, linha, CR, chamado)."""
+    ticket = service.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Chamado não encontrado")
+    values = {}
+    for phase in ticket["state"].get("phases", []):
+        values.update({k: v for k, v in phase.get("field_values", {}).items() if v})
+    chips = [a for a in ticket["linked_assets"] if a["is_chip"]]
+    devices = [a for a in ticket["linked_assets"] if not a["is_chip"]]
+    chip = next((c for c in chips if c["item_line"]), chips[0] if chips else None)
+    person = ticket.get("kit_person") or next((a["recipient"] for a in ticket["linked_assets"] if a["recipient"]), None)
+    paths = {n["id"]: n for nodes in config_service.list_hierarchy_trees().values() for n in nodes}
+    node = paths.get(person["hierarchy_id"]) if person else None
+    device_data = json.loads(devices[0]["custom_data"] or "{}") if devices else {}
+    return templates.TemplateResponse(request, "chamados/etiquetas.html", {
+        "ticket": ticket, "person": person,
+        "cr": " - ".join(x for x in (node["code"], node["name"]) if x) if node else "",
+        "line": chip["item_line"] if chip else "", "iccid": chip["tag_code"] if chip else "",
+        "password": values.get("senha_aparelho", ""), "device_number": device_data.get("numero_aparelho", ""),
+    })
+
+
+@router.post("/{ticket_id}/ativos/{device_id}/chip")
+def colocar_chip_no_aparelho(request: Request, ticket_id: int, device_id: int,
+                             chip_id: int = Form(0), phase_idx: int = Form(0)):
+    """Aparelho -> chip (ICCID). chip_id vazio tira o chip do aparelho."""
+    url = f"/chamados/{ticket_id}?phase={phase_idx}&item={device_id}"
+    try:
+        service.pair_chip_with_device(ticket_id, device_id, chip_id, _get_tech(request))
+    except ValueError as exc:
+        return _redirect(url, err=str(exc))
+    return _redirect(url, msg="Chip salvo.")
 
 
 @router.post("/{ticket_id}/ativos/vincular")

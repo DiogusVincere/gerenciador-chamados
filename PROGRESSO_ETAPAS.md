@@ -308,3 +308,40 @@
 - O preenchimento do cartão é separado do vínculo efetivo. Concluir a entrega preserva os dados do cartão sem copiar automaticamente a linha informada para o ativo. O processo posterior de conferência e vínculo será definido com a equipe.
 - Arquivos alterados: serviço, rotas e motor de regras de chamados, template detail.html, tests/test_fluxos.py e este registro. Nenhuma rota ou tabela adicionada.
 - Validação: 16 testes passaram. A entrega preserva linha e ICCID no cartão e mantém os valores anteriores do cadastro de estoque.
+
+### Redesenho da experiência do chamado (passo a passo + resumo ao vivo)
+
+- Início: `/` agora leva direto para a lista de Chamados; o painel com contadores (dashboard.html e `get_dashboard_summary`) foi removido. Cabeçalho com Chamados, Estoque e Pessoas; o botão ☰ guarda os ajustes (roteiros, tipos de item e CRs, backup) em qualquer tamanho de tela. Rodapé removido.
+- Novo chamado: primeiro o técnico escolhe o tipo em cartões; depois informa só o número e quem abriu. Aparelhos e chips são escolhidos dentro do chamado. A rota POST /chamados/novo continua aceitando os campos antigos.
+- Ficha do chamado: um passo por vez com barra de progresso clicável, dica "Como fazer" e dicas das tarefas sempre visíveis, observação sempre aberta e um único botão "Próximo passo" ou "Concluir chamado". O botão "Salvar para continuar depois" saiu, porque tudo é salvo sozinho com o aviso "✓ Salvo automaticamente".
+- À direita fica o "Resumo do chamado", que se preenche ao vivo e destaca em amarelo o que mudou. O botão "Copiar resumo para o sistema da empresa" gera o texto para colar no sistema oficial.
+- Aparelhos e chips: cada cartão salva sozinho ao mudar um campo; o botão "Salvar item" saiu. O cadastro rápido de pessoa ou linha já escolhe o valor e salva.
+- Repetições removidas: o número do chamado aparecia duas vezes, as abas de etapa repetiam "Etapa atual", e a lista da página inicial repetia a de Chamados. O filtro por tipo saiu porque a busca já procura pelo tipo.
+- Termos simplificados: Estoque, Pessoas, Roteiros de chamado, Tipos de item e CRs.
+- Os arquivos CSS/JS têm `?v=N` em base.html; aumente N quando alterá-los para o navegador não usar a versão antiga em cache.
+- Testes: 16 passaram, com as verificações de texto e posição ajustadas ao novo layout.
+- Pendente (com o passo a passo real do usuário): o conteúdo dos roteiros (algumas dicas citam botões que não existem mais) e a unificação da linha telefônica, que hoje fica em 4 lugares.
+
+### Chip dentro do aparelho: aparelho → chip (ICCID) → linha
+
+- Na ficha, o cartão do aparelho traz o bloco "Chip deste aparelho". O chip é escolhido pelo ICCID, entre os do chamado ou os do estoque, e já entra no chamado. Dentro dele fica a "Linha deste chip". Um chip sem aparelho (entrega só de chip) aparece em um cartão próprio, com botões "Colocar no <aparelho>".
+- O chip vai sempre para a mesma pessoa que recebe o aparelho onde ele está.
+- Na conclusão da entrega, a linha é gravada no chip (`numero_linha`), o chip guarda o IMEI do aparelho (`aparelho_vinculado`) e o aparelho recebe a linha em `linha_vinculada`. Isso substitui o antigo "Vínculo pendente".
+- O pareamento fica em `state_json.item_chip_device` e os chips já gravados em `bound_chips`. Nenhuma tabela foi adicionada. Nova rota: POST /chamados/{id}/ativos/{aparelho}/chip (chip_id=0 tira o chip).
+- O resumo mostra o chip e a linha dentro do aparelho, e o texto copiado também.
+- Testes: 17 passaram, incluindo o novo `test_chip_goes_inside_phone_and_line_goes_to_chip`.
+
+### Roteiro real: Entrega de aparelho + chip (com envio pelos Correios)
+
+- Novo roteiro `kit-aparelho-chip-envio`, instalado uma vez por `_install_kit_shipping_model` em app/database.py. Ele aparece primeiro em Novo chamado. Cada etapa é também a situação do chamado:
+  1. **Coletando informações**: S.C.I anexada e assinada, aprovação (diretoria da regional ou Júnior Feltrin, assinada ou por e-mail) e responsável pelo kit.
+  2. **Preparando ativos**: aparelho, linha, chip virgem, vínculo da linha ao ICCID na operadora, configuração, chip no aparelho e senha do aparelho. Só avança com aparelho e chip no chamado.
+  3. **Preparando envio**: etiquetas, SGTC, empacotar, nota de transferência, postagem PAC e código de rastreio.
+  4. **Enviado**: só conclui quando o kit chega. Nesse momento aparelho e chip ficam "Em uso" com o responsável e a linha é gravada no chip.
+- Novo tipo de campo `person` ("Pessoa do cadastro"). Ele mostra nome, matrícula, CR, e-mail e endereço. Itens sem destinatário vão para essa pessoa (`kit_recipient` em service.py).
+- Nova marcação de etapa `requires_items`: exige os itens naquela etapa. A marcação `show_labels` mostra o botão "Imprimir etiquetas".
+- Pessoas ganharam e-mail e endereço de entrega. O cadastro de celular ganhou o campo "Nº do aparelho", que aparece nos cartões e no estoque.
+- Etiquetas: GET /chamados/{id}/etiquetas, com envelope do chip (linha e CR), caixa (senha) e kit (responsável, linha, CR e chamado).
+- Rastreio: o código aparece no chamado com o botão "Copiar código e abrir os Correios". A API oficial (Rastro) exige contrato com os Correios e chave de acesso CWS, e só rastreia objetos desse contrato. A atualização automática depende dessa confirmação.
+- Pendentes do usuário: o passo a passo de configuração do aparelho, o passo a passo do sistema da operadora (vínculo da linha ao ICCID), o IMEI/numeração dos aparelhos e dados cadastrais que possam faltar.
+- Testes: 18 passaram, incluindo `test_kit_shipping_flow_from_sci_to_arrival`.

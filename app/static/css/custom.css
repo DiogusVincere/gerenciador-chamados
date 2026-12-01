@@ -258,23 +258,10 @@ footer {
   }
 }
 
-@media (min-width: 640px) and (max-width: 1279px) {
-  .app-desktop-nav {
-    display: none !important;
-  }
-
-  .app-menu-button {
-    display: inline-flex;
-  }
-}
-
-@media (min-width: 1280px) {
+/* Menu principal visível a partir de tablet; o botão ☰ fica sempre (guarda os Ajustes). */
+@media (min-width: 768px) {
   .app-desktop-nav {
     display: flex !important;
-  }
-
-  .app-menu-button {
-    display: none !important;
   }
 }
 
@@ -308,3 +295,10 @@ footer {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* Passo a passo do chamado: tarefa marcada fica verde e riscada */
+.task-row:has(input:checked) { background: #ecfdf5; border-color: #a7f3d0; }
+.task-row:has(input:checked) > span > span:first-child { color: #64748b; text-decoration: line-through; }
+/* Destaque rápido no resumo quando um dado muda */
+@keyframes resumo-flash { from { background: #fef3c7; } to { background: transparent; } }
+.resumo-flash { animation: resumo-flash 1.2s ease-out; border-radius: 6px; }

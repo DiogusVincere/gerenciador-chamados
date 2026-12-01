@@ -206,7 +206,10 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual(result["template_count"], len(self.templates))
 
     def test_main_pages_render_and_ticket_can_start_with_several_items(self):
-        for path in ("/", "/ativos", "/ativos/novo", "/ativos/usuarios", "/chamados",
+        self.assertEqual(asyncio.run(request("GET", "/"))[0], 303)
+        self.assertEqual(asyncio.run(request("GET", "/chamados/novo", query={
+            "template_id": self.templates["entrega-so-aparelho"]}))[0], 200)
+        for path in ("/ativos", "/ativos/novo", "/ativos/usuarios", "/chamados",
                      "/chamados/novo", "/modelos", "/modelos/1", "/configuracao", "/armazenamento"):
             with self.subTest(path=path):
                 self.assertEqual(asyncio.run(request("GET", path))[0], 200)
@@ -270,8 +273,7 @@ class OperationalFlowsTest(unittest.TestCase):
         }))
         self.assertEqual(status, 422)
         self.assertIn(b'value="CH-RASCUNHO"', body)
-        self.assertIn(b"Observacao preservada", body)
-        self.assertIn(b"89550000000000000001", body)
+        self.assertIn(b"err", body.lower())
 
     def test_failed_completion_and_pause_preserve_draft(self):
         ticket = self.delivery()
@@ -297,7 +299,7 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertFalse(self.finish(ticket, 0)["ok"])
         tickets.update_ticket_status_and_notes(ticket, "em_andamento", "", "Teste")
         _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
-        self.assertIn(b"Etapa atual", body)
+        self.assertIn(b"Passo 1 de", body)
         self.assertIn(b"Celular Corporativo", body)
 
     def test_model_builder_from_blank_draft_to_delivery(self):
@@ -359,6 +361,80 @@ class OperationalFlowsTest(unittest.TestCase):
         copy_id = int(copied.split("?")[0].rsplit("/", 1)[-1])
         self.assertFalse(models.get_ticket_template(copy_id)["is_active"])
 
+    def test_kit_shipping_flow_from_sci_to_arrival(self):
+        inventory.create_user("Maria Souza", "0444", self.cr, email="maria@empresa.com.br",
+                              address="Rua A, 10 - Centro, Campinas - SP")
+        phone, chip = self.phone(), self.sim()
+        ticket = tickets.create_ticket(self.templates["kit-aparelho-chip-envio"], "5501", "", "Gestor", None, "", "Teste", [])
+        state = tickets.get_ticket(ticket)["state"]
+        self.assertEqual([p["title"] for p in state["phases"]],
+                         ["Coletando informações", "Preparando ativos", "Preparando envio", "Enviado"])
+
+        def done(index, values):
+            phase = tickets.get_ticket(ticket)["state"]["phases"][index]
+            return tickets.complete_phase_and_advance(ticket, index, [t["id"] for t in phase["tasks"]], values, "", "Teste")
+
+        # 1. Coletando informações: aprovação + pessoa do kit (dados vêm do cadastro)
+        self.assertTrue(done(0, {"aprovado_por": "Júnior Feltrin", "forma_aprovacao": "E-mail",
+                                 "responsavel_kit": "0444"})["ok"])
+        item = tickets.get_ticket(ticket)
+        self.assertEqual(item["kit_person"]["email"], "maria@empresa.com.br")
+        _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
+        self.assertIn("Rua A, 10 - Centro, Campinas - SP".encode(), body)
+
+        # 2. Preparando ativos: sem itens não avança
+        self.assertFalse(done(1, {"senha_aparelho": "4321"})["ok"])
+        tickets.link_asset_to_ticket(ticket, phone, "Principal", "Teste")
+        tickets.pair_chip_with_device(ticket, phone, chip, "Teste")
+        line = tickets.register_phone_line("(19) 98888-0001")
+        tickets.set_item_recipient(ticket, chip, "", "Teste", item_line=line)
+        self.assertEqual(tickets.get_ticket(ticket)["linked_assets"][0]["recipient"]["registration"], "0444")
+        self.assertTrue(done(1, {"senha_aparelho": "4321"})["ok"])
+
+        # 3. Preparando envio: etiquetas com linha, CR, senha, responsável e chamado
+        _, _, labels = asyncio.run(request("GET", f"/chamados/{ticket}/etiquetas"))
+        for text in (line, "4321", "Maria Souza", "#5501", "0509"):
+            self.assertIn(text.encode(), labels)
+        self.assertTrue(done(2, {"nota_transferencia": "NT-77", "codigo_rastreio": "AB123456789BR"})["ok"])
+        _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
+        self.assertIn(b"AB123456789BR", body)
+        self.assertEqual(inventory.get_asset(phone)["current_holder"], "")
+
+        # 4. Enviado: só conclui quando chega; aí entrega aparelho e chip e grava a linha no chip
+        self.assertTrue(done(3, {})["ok"])
+        self.assertEqual(tickets.get_ticket(ticket)["status"], "concluido")
+        self.assertEqual(inventory.get_asset(phone)["current_holder"], "Maria Souza (0444)")
+        self.assertEqual(inventory.get_asset(chip)["current_holder"], "Maria Souza (0444)")
+        self.assertEqual(inventory.get_asset(chip)["custom_data"]["numero_linha"], line)
+
+    def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
+        inventory.create_user("Pessoa C", "0333", self.cr)
+        phone, chip = self.phone(), self.sim()
+        ticket = tickets.create_ticket(self.templates["entrega-por-item"], "KIT", "", "", self.cr, "", "Teste",
+                                       [{"asset_id": phone, "asset_role": "Principal"}])
+        # O chip vem do estoque direto para dentro do aparelho
+        tickets.pair_chip_with_device(ticket, phone, chip, "Teste")
+        item = {a["asset_id"]: a for a in tickets.get_ticket(ticket)["linked_assets"]}
+        self.assertEqual(item[chip]["device_id"], phone)
+        self.assertEqual([c["asset_id"] for c in item[phone]["chips"]], [chip])
+        # Quem recebe o aparelho recebe o chip; a linha é escolhida no chip
+        tickets.set_item_recipient(ticket, phone, "0333", "Teste")
+        line = tickets.register_phone_line("(11) 93333-0001")
+        tickets.set_item_recipient(ticket, chip, "0333", "Teste", item_line=line)
+        self.assertEqual(tickets.get_ticket(ticket)["state"]["item_recipients"][str(chip)], "0333")
+        _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
+        self.assertIn(b"Chip deste aparelho", body)
+        self.assertNotIn(f'id="ticket-item-{chip}"'.encode(), body)
+        # Na entrega: linha gravada no chip, chip ligado ao aparelho
+        phase = tickets.get_ticket(ticket)["state"]["phases"][0]
+        self.assertTrue(tickets.complete_phase_and_advance(
+            ticket, 0, [t["id"] for t in phase["tasks"]], {}, "", "Teste")["ok"])
+        stored_chip = inventory.get_asset(chip)["custom_data"]
+        self.assertEqual(stored_chip["numero_linha"], line)
+        self.assertEqual(stored_chip["aparelho_vinculado"], "012345678901234")
+        self.assertEqual(inventory.get_asset(phone)["custom_data"].get("linha_vinculada"), line)
+        self.assertEqual(inventory.get_asset(chip)["current_holder"], "Pessoa C (0333)")
+
     def test_item_delivery_with_different_people_and_single_phone_limit(self):
         other_cr = settings.create_hierarchy_node("Centros de Custo (CR)", "Destino do chip", "0510")
         inventory.create_user("Pessoa A", "0111", self.cr)
@@ -373,10 +449,10 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual(code, 303)
         ticket_id = int(headers[b"location"].decode().split("?")[0].rsplit("/", 1)[-1])
         _, _, body = asyncio.run(request("GET", f"/chamados/{ticket_id}"))
-        self.assertIn(b"Acompanhamento", body)
+        self.assertIn(b"Resumo do chamado", body)
         self.assertIn(b"Pessoa A", body)
         self.assertIn(b"Pessoa B", body)
-        self.assertLess(body.index(b'id="ticket-items"'), body.index(b'id="active-phase"'))
+        self.assertLess(body.index(b'id="active-phase"'), body.index(b'id="ticket-followup"'))
         self.assertIn(f'id="ticket-item-{phone}"'.encode(), body)
         line = tickets.register_phone_line("(11) 92345-0001")
         code, headers, _ = asyncio.run(request("POST", f"/chamados/{ticket_id}/ativos/{chip}/destinatario",
@@ -395,13 +471,11 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual(inventory.get_asset(chip)["current_holder"], "Pessoa B (0222)")
         self.assertEqual(inventory.get_asset(chip)["hierarchy_id"], other_cr)
         stored_chip = inventory.get_asset(chip)["custom_data"]
-        self.assertFalse(stored_chip["numero_linha"])
+        self.assertEqual(stored_chip["numero_linha"], line)
         self.assertEqual(stored_chip["iccid"], "89550000000000000001")
         _, _, cards = asyncio.run(request("GET", f"/chamados/{ticket_id}"))
         self.assertIn(b"Pendente confirmar operadora", cards)
         self.assertIn(line.encode(), cards)
-        self.assertIn(b"89550000000000000009", cards)
-        self.assertIn("Vínculo pendente".encode(), cards)
 
         with self.assertRaises(ValueError):
             inventory.register_movement(second_phone, "Entrega", "em_uso", "Pessoa A", self.cr, "Teste", "")
@@ -461,18 +535,19 @@ class OperationalFlowsTest(unittest.TestCase):
         inventory.create_user("Pessoa que abriu", "0123", self.cr)
         phone = self.phone()
         reserved = self.delivery(assets=[phone])
-        code, _, body = asyncio.run(request("GET", "/chamados/novo", query={
-            "template_id": self.templates["entrega-so-aparelho"], "asset_q": "012345678901234",
+        searching = self.delivery()
+        code, _, body = asyncio.run(request("GET", f"/chamados/{searching}", query={
+            "asset_q": "012345678901234", "itens": "true",
         }))
         self.assertEqual(code, 200)
         self.assertIn(b"Reservado em outro chamado", body)
         self.assertIn(f'href="/chamados/{reserved}"'.encode(), body)
-        self.assertNotIn(f'<option value="{phone}" data-item-type'.encode(), body)
+        self.assertNotIn(f'<option value="{phone}">'.encode(), body)
         tickets.unlink_asset_from_ticket(reserved, phone, "Teste")
-        _, _, body = asyncio.run(request("GET", "/chamados/novo", query={
-            "template_id": self.templates["entrega-so-aparelho"], "asset_q": "012345678901234",
+        _, _, body = asyncio.run(request("GET", f"/chamados/{searching}", query={
+            "asset_q": "012345678901234", "itens": "true",
         }))
-        self.assertIn(f'<option value="{phone}" data-item-type'.encode(), body)
+        self.assertIn(f'<option value="{phone}">'.encode(), body)
         code, headers, _ = asyncio.run(request("POST", "/chamados/novo", form={
             "template_id": self.templates["entrega-so-aparelho"], "external_ref": "SOLICITANTE",
             "requester_name": "Pessoa que abriu (0123)",

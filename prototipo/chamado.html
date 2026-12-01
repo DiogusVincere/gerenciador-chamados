@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protótipo — Novo fluxo de chamado</title>
+<style>
+:root{
+  --bg:#f4f5f7; --card:#fff; --ink:#1c2230; --muted:#6b7385; --line:#e3e6ec;
+  --pri:#2457d6; --pri-soft:#e9effd; --ok:#1f9d55; --ok-soft:#e6f6ed; --warn:#b7791f; --warn-soft:#fdf4e3;
+  --r:14px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.top{background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:24px;padding:0 24px;height:56px}
+.top b{font-size:16px}
+.top nav a{color:var(--muted);text-decoration:none;padding:17px 2px;margin-right:18px;border-bottom:2px solid transparent;cursor:pointer}
+.top nav a.on{color:var(--ink);border-color:var(--pri);font-weight:600}
+.top .me{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px}
+.av{width:30px;height:30px;border-radius:50%;background:var(--pri);color:#fff;display:grid;place-items:center;font-weight:600;font-size:13px}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 24px 80px}
+.screen{display:none}.screen.on{display:block}
+h1{font-size:24px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 24px}
+.btn{border:0;border-radius:10px;padding:11px 20px;font-weight:600;cursor:pointer}
+.btn.pri{background:var(--pri);color:#fff}.btn.pri:hover{filter:brightness(1.08)}
+.btn.pri:disabled{background:#b9c3d8;cursor:not-allowed}
+.btn.ghost{background:transparent;color:var(--muted)}.btn.ghost:hover{color:var(--ink)}
+.btn.soft{background:var(--pri-soft);color:var(--pri)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:22px}
+
+/* LISTA */
+.listhead{display:flex;align-items:end;justify-content:space-between;margin-bottom:18px}
+.search{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-bottom:14px}
+.row{display:flex;align-items:center;gap:16px;padding:16px 20px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:last-child{border:0}.row:hover{background:#fafbfc}
+.row .n{font-weight:600;min-width:90px}
+.row .t{flex:1}.row .t small{display:block;color:var(--muted)}
+.bar{width:120px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--pri)}
+.pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:20px;background:var(--pri-soft);color:var(--pri)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.grouplabel{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:22px 0 8px}
+
+/* NOVO: ESCOLHA DO TIPO */
+.types{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.type{background:#fff;border:1.5px solid var(--line);border-radius:var(--r);padding:20px;cursor:pointer;text-align:left}
+.type:hover{border-color:var(--pri);box-shadow:0 4px 14px rgba(36,87,214,.1)}
+.type .ic{font-size:26px}.type b{display:block;margin:8px 0 2px}.type small{color:var(--muted)}
+
+/* ATENDIMENTO */
+.grid{display:grid;grid-template-columns:1fr 340px;gap:22px;align-items:start}
+.steps{display:flex;gap:6px;margin-bottom:18px}
+.steps div{flex:1;height:6px;border-radius:3px;background:var(--line)}
+.steps div.done{background:var(--ok)}.steps div.cur{background:var(--pri)}
+.stephead{display:flex;justify-content:space-between;align-items:baseline}
+.stephead small{color:var(--muted);font-weight:600}
+.step h2{font-size:21px;margin:2px 0 4px}
+.step .why{color:var(--muted);margin:0 0 20px}
+.task{display:flex;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer;user-select:none}
+.task:hover{border-color:#c9cfdb}
+.task input{width:20px;height:20px;margin-top:1px;accent-color:var(--ok);flex:none}
+.task.done{background:var(--ok-soft);border-color:#bfe6cf}
+.task.done span b{text-decoration:line-through;color:var(--muted)}
+.task span small{display:block;color:var(--muted);font-size:13px}
+label.f{display:block;font-weight:600;font-size:14px;margin:18px 0 6px}
+label.f em{font-style:normal;color:var(--muted);font-weight:400}
+.in{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.in:focus{outline:2px solid var(--pri-soft);border-color:var(--pri)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hint{font-size:13px;color:var(--muted);margin-top:5px}
+.found{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;background:var(--ok-soft);margin-top:8px;font-size:14px}
+.found .x{margin-left:auto;cursor:pointer;color:var(--muted)}
+.notfound{padding:10px 14px;border-radius:10px;background:var(--warn-soft);color:var(--warn);margin-top:8px;font-size:14px}
+.sugs{border:1px solid var(--line);border-radius:10px;margin-top:4px;overflow:hidden}
+.sugs div{padding:9px 13px;cursor:pointer;font-size:14px}.sugs div:hover{background:var(--pri-soft)}
+.sugs small{color:var(--muted)}
+.foot{display:flex;align-items:center;gap:10px;margin-top:26px;padding-top:18px;border-top:1px solid var(--line)}
+.foot .saved{color:var(--ok);font-size:13px;margin-right:auto}
+.missing{font-size:13px;color:var(--warn)}
+
+/* RESUMO */
+.sum{position:sticky;top:20px}
+.sum h3{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 14px}
+.sum dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:7px 12px;font-size:14px}
+.sum dt{color:var(--muted)}.sum dd{margin:0;font-weight:600;text-align:right;word-break:break-word}
+.sum dd.empty{color:#c3c8d3;font-weight:400}
+.sum hr{border:0;border-top:1px dashed var(--line);margin:16px 0}
+.sum .tl{list-style:none;margin:0;padding:0;font-size:14px}
+.sum .tl li{display:flex;gap:8px;padding:3px 0;color:var(--muted)}
+.sum .tl li.ok{color:var(--ink)}.sum .tl li.ok::before{content:"✓";color:var(--ok);font-weight:700}
+.sum .tl li:not(.ok)::before{content:"○";color:#c3c8d3}
+.flash{animation:fl .9s}@keyframes fl{0%{background:#fff3b0}100%{background:transparent}}
+.copy{width:100%;margin-top:16px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none}
+.toast.on{opacity:1}
+.banner{background:#fff8e1;border-bottom:1px solid #f1e2a8;font-size:13px;text-align:center;padding:6px;color:#7a5d00}
+@media (max-width:860px){.grid{grid-template-columns:1fr}.sum{position:static}.two{grid-template-columns:1fr}.top{gap:12px;padding:0 16px}.wrap{padding:20px 16px 80px}.bar{display:none}}
+</style>
+</head>
+<body>
+<div class="banner">Protótipo para validar o jeito de usar — os dados são de exemplo e nada é salvo.</div>
+<header class="top">
+  <b>📞 Chamados TI</b>
+  <nav><a class="on" data-go="list">Chamados</a><a data-go="stock">Estoque</a></nav>
+  <div class="me"><div class="av">D</div>Diogo</div>
+</header>
+
+<main class="wrap">
+  <!-- LISTA -->
+  <section class="screen on" id="s-list">
+    <div class="listhead">
+      <div><h1>Chamados</h1><p class="sub" style="margin:0">Continue de onde parou ou abra um novo.</p></div>
+      <button class="btn pri" data-go="new">+ Novo chamado</button>
+    </div>
+    <input class="search" placeholder="Buscar por nº do chamado, nome ou IMEI…">
+    <div class="grouplabel">Em andamento</div>
+    <div class="card" style="padding:0" id="openList"></div>
+    <div class="grouplabel">Concluídos recentemente</div>
+    <div class="card" style="padding:0">
+      <div class="row"><span class="n">#1213</span><span class="t">Entrega de aparelho + chip<small>Maria Souza · CR 2040 Comercial</small></span><span class="pill ok">Concluído</span></div>
+      <div class="row"><span class="n">#1209</span><span class="t">Devolução de aparelho<small>Carlos Lima · CR 1010 Operações</small></span><span class="pill ok">Concluído</span></div>
+    </div>
+  </section>
+
+  <!-- NOVO -->
+  <section class="screen" id="s-new">
+    <button class="btn ghost" data-go="list" style="padding-left:0">← Voltar</button>
+    <h1>O que você vai fazer?</h1>
+    <p class="sub">Escolha o tipo. O sistema te guia passo a passo depois.</p>
+    <div class="types">
+      <button class="type" data-start="entrega"><span class="ic">📱</span><b>Entrega de aparelho + chip</b><small>Kit completo para um usuário</small></button>
+      <button class="type" data-start="entrega"><span class="ic">📲</span><b>Entrega só de aparelho</b><small>Usuário já tem linha</small></button>
+      <button class="type" data-start="entrega"><span class="ic">💳</span><b>Entrega só de chip</b><small>Nova linha ou troca de chip</small></button>
+      <button class="type" data-start="entrega"><span class="ic">↩️</span><b>Devolução</b><small>Recolher e voltar ao estoque</small></button>
+      <button class="type" data-start="entrega"><span class="ic">🔧</span><b>Troca / Manutenção</b><small>Aparelho com defeito</small></button>
+    </div>
+  </section>
+
+  <!-- ATENDIMENTO -->
+  <section class="screen" id="s-run">
+    <button class="btn ghost" data-go="list" style="padding-left:0">← Chamados</button>
+    <div class="grid">
+      <div class="card step">
+        <div class="steps" id="bar"></div>
+        <div class="stephead"><small id="stepNo"></small><small id="saved" style="color:var(--ok)"></small></div>
+        <h2 id="stepTitle"></h2>
+        <p class="why" id="stepWhy"></p>
+        <div id="stepBody"></div>
+        <div class="foot">
+          <span class="missing" id="missing"></span>
+          <span style="margin-right:auto"></span>
+          <button class="btn ghost" id="back">Voltar</button>
+          <button class="btn pri" id="next">Próximo passo →</button>
+        </div>
+      </div>
+
+      <aside class="card sum">
+        <h3>Resumo do chamado</h3>
+        <dl id="sumData"></dl>
+        <hr>
+        <ul class="tl" id="sumTasks"></ul>
+        <button class="btn soft copy" id="copy">📋 Copiar resumo para o sistema da empresa</button>
+      </aside>
+    </div>
+  </section>
+
+  <section class="screen" id="s-stock">
+    <h1>Estoque</h1><p class="sub">(Fora do escopo deste protótipo — aqui ficaria a busca de aparelhos e chips.)</p>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const PEOPLE=[{n:"Ana Pereira",m:"10234",cr:"2040 · Comercial"},{n:"Bruno Costa",m:"10871",cr:"1010 · Operações"},{n:"Juliana Alves",m:"11002",cr:"3001 · Financeiro"}];
+const DEVICES=[{id:"355678901234561",d:"Samsung A15 128GB"},{id:"355678901234579",d:"Samsung A25 256GB"},{id:"356998001112223",d:"Motorola G54"}];
+const CHIPS=[{id:"8955 1020 3040 5060",d:"Vivo · sem linha"},{id:"8955 1020 3040 5078",d:"Vivo · sem linha"}];
+
+// O roteiro (virá do passo a passo real). Cada passo: tarefas + campos.
+const FLOW=[
+ {t:"Quem pediu e quem recebe",w:"Dados básicos do chamado.",fields:[
+   {k:"num",l:"Nº do chamado no sistema da empresa",ph:"Ex.: 1234",req:1},
+   {k:"pessoa",l:"Quem vai receber",type:"person",req:1}]},
+ {t:"Separar aparelho e chip",w:"Pegue no estoque e bipe/digite o IMEI e o ICCID.",tasks:[
+   {k:"t1",l:"Separar aparelho, carregador e capa"}],
+  fields:[{k:"aparelho",l:"Aparelho (IMEI)",type:"asset",src:DEVICES,req:1},{k:"chip",l:"Chip (ICCID)",type:"asset",src:CHIPS,req:1}]},
+ {t:"Configurar e testar",w:"Deixe o aparelho pronto para o usuário.",tasks:[
+   {k:"t2",l:"Ativar a linha no portal da operadora",h:"Portal Vivo Empresas → Gestão de linhas → Ativar"},
+   {k:"t3",l:"Configurar conta e MDM"},
+   {k:"t4",l:"Fazer ligação de teste"}],
+  fields:[{k:"linha",l:"Número da linha ativada",ph:"(11) 9 0000-0000",req:1}]},
+ {t:"Entregar ao usuário",w:"Último passo: entrega e termo assinado.",tasks:[
+   {k:"t5",l:"Termo de responsabilidade assinado",req:1}],
+  fields:[{k:"obs",l:"Observação",type:"area",ph:"Opcional"}]}
+];
+
+let S={step:0,v:{},tick:{}};
+const $=s=>document.querySelector(s), esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function go(id){document.querySelectorAll(".screen").forEach(e=>e.classList.toggle("on",e.id==="s-"+id));
+  document.querySelectorAll(".top nav a").forEach(a=>a.classList.toggle("on",a.dataset.go===(id==="stock"?"stock":"list")));
+  if(id==="list")renderList(); scrollTo(0,0);}
+document.addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g)go(g.dataset.go);
+  const st=e.target.closest("[data-start]");if(st){S={step:0,v:{},tick:{}};go("run");render();}});
+
+function progress(){const all=FLOW.flatMap(s=>(s.tasks||[]).map(t=>t.k));return Object.keys(S.tick).filter(k=>S.tick[k]).length/(all.length||1);}
+function renderList(){
+  const rows=[{n:"#1231",t:"Entrega de aparelho + chip",p:"Bruno Costa · passo 3 de 4",pr:.6}];
+  if(S.v.num) rows.unshift({n:"#"+S.v.num,t:"Entrega de aparelho + chip",p:(S.v.pessoa?.n||"Sem usuário")+` · passo ${S.step+1} de ${FLOW.length}`,pr:progress(),me:1});
+  $("#openList").innerHTML=rows.map(r=>`<div class="row" ${r.me?'data-resume':''}><span class="n">${esc(r.n)}</span><span class="t">${esc(r.t)}<small>${esc(r.p)}</small></span><span class="bar"><i style="width:${r.pr*100}%"></i></span><button class="btn soft">Continuar</button></div>`).join("");
+  document.querySelectorAll("[data-resume]").forEach(r=>r.onclick=()=>{go("run");render();});
+}
+
+function missingOf(i){const s=FLOW[i],m=[];
+  (s.fields||[]).forEach(f=>{if(f.req&&!S.v[f.k])m.push(f.l)});(s.tasks||[]).forEach(t=>{if(t.req&&!S.tick[t.k])m.push(t.l)});return m;}
+
+function render(){
+  const s=FLOW[S.step];
+  $("#bar").innerHTML=FLOW.map((_,i)=>`<div class="${i<S.step?'done':i===S.step?'cur':''}"></div>`).join("");
+  $("#stepNo").textContent=`PASSO ${S.step+1} DE ${FLOW.length}`;
+  $("#stepTitle").textContent=s.t;$("#stepWhy").textContent=s.w;
+  let h="";
+  (s.tasks||[]).forEach(t=>{h+=`<label class="task ${S.tick[t.k]?'done':''}"><input type="checkbox" data-t="${t.k}" ${S.tick[t.k]?'checked':''}><span><b>${esc(t.l)}</b>${t.h?`<small>${esc(t.h)}</small>`:""}</span></label>`});
+  (s.fields||[]).forEach(f=>{h+=`<label class="f">${esc(f.l)} ${f.req?"":"<em>(opcional)</em>"}</label>`;
+    if(f.type==="person"||f.type==="asset"){const v=S.v[f.k];
+      if(v) h+=`<div class="found">✔ <span><b>${esc(v.n||v.d)}</b> — ${esc(v.cr||v.id)}</span><span class="x" data-clear="${f.k}">trocar</span></div>`;
+      else h+=`<input class="in" data-pick="${f.k}" placeholder="${f.type==="person"?"Digite o nome ou matrícula":"Digite ou bipe o código"}" autocomplete="off"><div data-sug="${f.k}"></div>`;
+    } else if(f.type==="area") h+=`<textarea class="in" rows="3" data-f="${f.k}" placeholder="${esc(f.ph)}">${esc(S.v[f.k]||"")}</textarea>`;
+    else h+=`<input class="in" data-f="${f.k}" placeholder="${esc(f.ph)}" value="${esc(S.v[f.k]||"")}">`;
+    if(f.type==="person"&&S.v[f.k]) h+=`<div class="hint">O CR veio automático do cadastro da pessoa.</div>`;
+  });
+  $("#stepBody").innerHTML=h;
+  $("#back").style.visibility=S.step?"visible":"hidden";
+  $("#next").textContent=S.step===FLOW.length-1?"✔ Concluir chamado":"Próximo passo →";
+  bind();check();summary();
+}
+function bind(){
+  document.querySelectorAll("[data-t]").forEach(c=>c.onchange=()=>{S.tick[c.dataset.t]=c.checked;c.closest(".task").classList.toggle("done",c.checked);saved();check();summary(c.dataset.t);});
+  document.querySelectorAll("[data-f]").forEach(i=>i.oninput=()=>{S.v[i.dataset.f]=i.value.trim();saved();check();summary(i.dataset.f);});
+  document.querySelectorAll("[data-clear]").forEach(x=>x.onclick=()=>{delete S.v[x.dataset.clear];render();});
+  document.querySelectorAll("[data-pick]").forEach(i=>{const k=i.dataset.pick,f=FLOW[S.step].fields.find(f=>f.k===k);
+    const src=f.type==="person"?PEOPLE:f.src;i.focus();
+    i.oninput=()=>{const q=i.value.toLowerCase().replace(/\s/g,""),box=document.querySelector(`[data-sug="${k}"]`);
+      if(!q){box.innerHTML="";return;}
+      const r=src.filter(o=>JSON.stringify(o).toLowerCase().replace(/\s/g,"").includes(q));
+      box.innerHTML=r.length?`<div class="sugs">${r.map((o,j)=>`<div data-j="${j}"><b>${esc(o.n||o.d)}</b> <small>${esc(o.m?("mat. "+o.m+" · CR "+o.cr):o.id)}</small></div>`).join("")}</div>`
+        :`<div class="notfound">Não achei no estoque. <a href="#" onclick="return false">Cadastrar agora</a></div>`;
+      box.querySelectorAll("[data-j]").forEach(d=>d.onclick=()=>{S.v[k]=r[d.dataset.j];saved();render();summary(k);});};});
+}
+function check(){const m=missingOf(S.step);$("#next").disabled=!!m.length;$("#missing").textContent=m.length?"Falta: "+m.join(", "):"";}
+let st;function saved(){$("#saved").textContent="✓ salvo";clearTimeout(st);st=setTimeout(()=>$("#saved").textContent="",1500);}
+
+function summary(flashKey){
+  const v=S.v, row=(k,l,val)=>`<dt>${l}</dt><dd class="${val?'':'empty'}" data-k="${k}">${esc(val||"—")}</dd>`;
+  $("#sumData").innerHTML=row("num","Chamado",v.num&&"#"+v.num)+row("pessoa","Recebe",v.pessoa?.n)+row("pessoa","CR",v.pessoa?.cr)
+    +row("aparelho","Aparelho",v.aparelho&&v.aparelho.d)+row("aparelho","IMEI",v.aparelho?.id)+row("chip","ICCID",v.chip?.id)+row("linha","Linha",v.linha)+row("obs","Obs.",v.obs);
+  $("#sumTasks").innerHTML=FLOW.flatMap(s=>s.tasks||[]).map(t=>`<li class="${S.tick[t.k]?'ok':''}" data-k="${t.k}">${esc(t.l)}</li>`).join("");
+  if(flashKey)document.querySelectorAll(`.sum [data-k="${flashKey}"]`).forEach(e=>{e.classList.remove("flash");void e.offsetWidth;e.classList.add("flash")});
+}
+function toast(t){$("#toast").textContent=t;$("#toast").classList.add("on");setTimeout(()=>$("#toast").classList.remove("on"),1800);}
+$("#next").onclick=()=>{if(S.step<FLOW.length-1){S.step++;render();scrollTo(0,0);}else{toast("Chamado concluído! Aparelho e chip saíram do estoque.");S={step:0,v:{},tick:{}};go("list");}};
+$("#back").onclick=()=>{S.step--;render();};
+$("#copy").onclick=()=>{const v=S.v,txt=[`Chamado #${v.num||"-"} — Entrega de aparelho + chip`,`Usuário: ${v.pessoa?`${v.pessoa.n} (mat. ${v.pessoa.m}) · CR ${v.pessoa.cr}`:"-"}`,
+  `Aparelho: ${v.aparelho?`${v.aparelho.d} · IMEI ${v.aparelho.id}`:"-"}`,`Chip: ${v.chip?.id||"-"} · Linha ${v.linha||"-"}`,
+  ...FLOW.flatMap(s=>s.tasks||[]).filter(t=>S.tick[t.k]).map(t=>"✓ "+t.l),v.obs?`Obs.: ${v.obs}`:""].filter(Boolean).join("\n");
+  navigator.clipboard?.writeText(txt).then(()=>toast("Resumo copiado! Cole no sistema da empresa."),()=>toast("Não consegui copiar"));};
+renderList();
+</script>
+</body>
+</html>

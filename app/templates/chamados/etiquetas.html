@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Etiquetas · Chamado #{{ ticket.external_ref }}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; color: #111; background: #f1f5f9; }
+  .bar { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 16px 24px; background: #fff; border-bottom: 1px solid #e2e8f0; }
+  .bar button { border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 700; padding: 10px 20px; cursor: pointer; font-size: 15px; }
+  .bar p { margin: 0; color: #475569; font-size: 14px; }
+  .sheet { display: flex; flex-wrap: wrap; gap: 16px; padding: 24px; }
+  .label { width: 9.5cm; min-height: 5cm; background: #fff; border: 2px dashed #94a3b8; border-radius: 6px; padding: 14px 16px; page-break-inside: avoid; }
+  .label h2 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
+  .big { font-size: 26px; font-weight: 800; line-height: 1.15; }
+  .row { font-size: 15px; margin-top: 6px; }
+  .row b { display: inline-block; min-width: 92px; color: #475569; font-weight: 600; }
+  .missing { color: #b45309; font-weight: 700; }
+  @media print {
+    body { background: #fff; }
+    .bar { display: none; }
+    .sheet { padding: 0; }
+    .label { border: 1.5px solid #000; }
+  }
+</style>
+</head>
+<body>
+{% macro val(v) %}{% if v %}{{ v }}{% else %}<span class="missing">falta preencher</span>{% endif %}{% endmacro %}
+<div class="bar">
+  <p>Chamado <strong>#{{ ticket.external_ref }}</strong> · confira os dados e imprima. Recorte pela linha tracejada.</p>
+  <button onclick="window.print()">🖨 Imprimir</button>
+</div>
+<div class="sheet">
+  <section class="label">
+    <h2>Envelope do chip</h2>
+    <div class="row"><b>Linha</b></div>
+    <div class="big">{{ val(line) }}</div>
+    <div class="row"><b>CR</b> {{ val(cr) }}</div>
+    {% if iccid %}<div class="row"><b>ICCID</b> {{ iccid }}</div>{% endif %}
+  </section>
+
+  <section class="label">
+    <h2>Caixa do aparelho</h2>
+    <div class="row"><b>Senha</b></div>
+    <div class="big">{{ val(password) }}</div>
+    {% if device_number %}<div class="row"><b>Aparelho</b> Nº {{ device_number }}</div>{% endif %}
+  </section>
+
+  <section class="label">
+    <h2>Kit</h2>
+    <div class="row"><b>Responsável</b> {{ val(person.name if person else '') }}</div>
+    <div class="row"><b>Linha</b> {{ val(line) }}</div>
+    <div class="row"><b>CR</b> {{ val(cr) }}</div>
+    <div class="row"><b>Chamado</b> #{{ ticket.external_ref }}</div>
+  </section>
+</div>
+</body>
+</html>

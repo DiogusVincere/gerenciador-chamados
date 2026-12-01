@@ -4,7 +4,7 @@
 <div class="max-w-5xl mx-auto space-y-5">
   <div class="flex items-center justify-between gap-3">
     <div>
-      <h1 class="text-2xl font-bold text-slate-900">{{ 'Editar ativo' if is_edit else 'Cadastrar em lote' if batch else 'Novo ativo' }}</h1>
+      <h1 class="text-2xl font-bold text-slate-900">{{ 'Editar item' if is_edit else 'Cadastrar vários' if batch else 'Novo item no estoque' }}</h1>
     </div>
     {% if not compact %}
     <a href="{{ '/ativos/' ~ asset.id if is_edit else '/ativos' }}" class="text-sm font-bold text-slate-600 hover:text-slate-900">Cancelar</a>

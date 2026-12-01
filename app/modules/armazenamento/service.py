@@ -108,7 +108,7 @@ def _validate_template(item: Dict[str, Any]) -> None:
         _unique_keys(rules, "id", "regras")
         if any(not isinstance(task.get("label"), str) or not task["label"].strip() for task in tasks):
             raise ValueError("Informe o nome de cada tarefa do modelo.")
-        valid_field_types = {"text", "number", "date", "select", "boolean", "textarea", "hierarchy_select"}
+        valid_field_types = {"text", "number", "date", "select", "boolean", "textarea", "hierarchy_select", "person"}
         for field in fields:
             if field.get("field_type") not in valid_field_types:
                 raise ValueError("O modelo contém um tipo de campo inválido.")

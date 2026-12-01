@@ -74,7 +74,7 @@
           <a href="/armazenamento/exportar/ativos.xlsx"
              class="flex flex-col justify-between p-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition">
             <span class="text-xs font-bold uppercase text-emerald-700">Planilha Excel</span>
-            <span class="text-sm font-bold text-slate-900 mt-1">Baixar Ativos (.xlsx)</span>
+            <span class="text-sm font-bold text-slate-900 mt-1">Baixar estoque (.xlsx)</span>
             <span class="text-[11px] text-slate-500 mt-1">Com campos dinâmicos</span>
           </a>
 
@@ -95,7 +95,7 @@
 
         <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
           <span class="text-slate-500 font-medium">Ou baixar em formato CSV simples:</span>
-          <a href="/armazenamento/exportar/assets.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Ativos (.csv)</a>
+          <a href="/armazenamento/exportar/assets.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Estoque (.csv)</a>
           <a href="/armazenamento/exportar/asset_movements.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Movimentações (.csv)</a>
           <a href="/armazenamento/exportar/tickets.csv" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700">Chamados (.csv)</a>
         </div>
@@ -151,7 +151,7 @@
   <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
       <div>
-        <h2 class="text-base font-bold text-slate-900">3. Exportar e Importar Roteiros (Layouts & Tipos de Ativo em JSON)</h2>
+        <h2 class="text-base font-bold text-slate-900">3. Exportar e importar roteiros de chamado</h2>
         <p class="text-xs text-slate-500">
           Salve seus layouts personalizados em arquivo <code>.json</code> para ter várias versões ou importar em outro computador.
         </p>
@@ -165,7 +165,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <!-- Exportar um Layout Específico -->
       <div class="lg:col-span-7 space-y-2">
-        <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Ou baixar apenas um Roteiro (Layout) específico:</div>
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-500">Ou baixar só um roteiro:</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {% for tpl in layouts %}
             <a href="/armazenamento/layouts/exportar?template_id={{ tpl.id }}"
@@ -182,7 +182,7 @@
 
       <!-- Importar um Arquivo JSON -->
       <div class="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-        <div class="text-xs font-bold uppercase tracking-wider text-slate-700">Importar / Restaurar Layout (.json)</div>
+        <div class="text-xs font-bold uppercase tracking-wider text-slate-700">Importar roteiro (.json)</div>
         <p class="text-xs text-slate-500">
           Selecione um arquivo <code>.json</code> exportado anteriormente para carregar novos tipos de ativo e roteiros de chamado:
         </p>
@@ -213,7 +213,7 @@
            }">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
       <div>
-        <h2 class="text-base font-bold text-slate-900">4. Gerador de Etiquetas QR Code de Patrimônio / Ativos</h2>
+        <h2 class="text-base font-bold text-slate-900">4. Etiquetas QR Code</h2>
         <p class="text-xs text-slate-500">
           Marque abaixo os ativos que deseja imprimir. Ao ler a etiqueta com a câmera do celular no Wi-Fi, ela abre direto a ficha e o histórico do equipamento!
         </p>

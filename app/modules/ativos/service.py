@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 from app.database import db_session, now_iso
@@ -145,6 +146,8 @@ def list_users() -> List[Dict[str, Any]]:
             SELECT json_extract(s.value_json, '$.name') AS name,
                    json_extract(s.value_json, '$.registration') AS registration,
                    json_extract(s.value_json, '$.previous_holders') AS previous_holders,
+                   COALESCE(json_extract(s.value_json, '$.email'), '') AS email,
+                   COALESCE(json_extract(s.value_json, '$.address'), '') AS address,
                    h.id AS hierarchy_id, h.code AS cr_code, h.name AS cr_name
             FROM app_settings s
             LEFT JOIN hierarchy_nodes h ON h.id = json_extract(s.value_json, '$.hierarchy_id')
@@ -193,8 +196,11 @@ def create_user(
     *,
     cr_code: str = "",
     cr_name: str = "",
+    email: str = "",
+    address: str = "",
 ) -> None:
     name, registration = " ".join(name.split()), registration.strip().upper()
+    email, address = _clean_contact(email, address)
     if not name or not registration:
         raise ValueError("Informe o nome completo e a matrícula.")
     if any(char in registration for char in "()"):
@@ -202,7 +208,8 @@ def create_user(
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         hierarchy_id = _resolve_user_cr(conn, hierarchy_id, cr_code, cr_name)
-        data = {"name": name, "registration": registration, "hierarchy_id": hierarchy_id}
+        data = {"name": name, "registration": registration, "hierarchy_id": hierarchy_id,
+                "email": email, "address": address}
         result = conn.execute(
             "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
             (f"asset_user:{registration}", json.dumps(data, ensure_ascii=False), now_iso()),
@@ -211,8 +218,16 @@ def create_user(
             raise ValueError("Já existe um usuário com essa matrícula.")
 
 
+def _clean_contact(email: str, address: str):
+    email, address = (email or "").strip().lower(), " ".join((address or "").split())
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Informe um e-mail válido.")
+    return email, address
+
+
 def update_user(name: str, registration: str, hierarchy_id: Optional[int], *,
-                cr_code: str = "", cr_name: str = "") -> None:
+                cr_code: str = "", cr_name: str = "", email: Optional[str] = None,
+                address: Optional[str] = None) -> None:
     name, registration = " ".join(name.split()), registration.strip().upper()
     if not name:
         raise ValueError("Informe o nome completo.")
@@ -233,6 +248,10 @@ def update_user(name: str, registration: str, hierarchy_id: Optional[int], *,
                          (new_holder, now_iso(), old_holder))
         user.update(name=name, hierarchy_id=_resolve_user_cr(conn, hierarchy_id, cr_code, cr_name),
                     previous_holders=sorted(aliases))
+        if email is not None or address is not None:
+            clean_email, clean_address = _clean_contact(email if email is not None else user.get("email", ""),
+                                                        address if address is not None else user.get("address", ""))
+            user.update(email=clean_email, address=clean_address)
         conn.execute("UPDATE app_settings SET value_json = ?, updated_at = ? WHERE key = ?",
                      (json.dumps(user, ensure_ascii=False), now_iso(), key))
 

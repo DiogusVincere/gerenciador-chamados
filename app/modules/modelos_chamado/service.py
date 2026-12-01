@@ -15,6 +15,7 @@ FIELD_TYPES = {
     "select": "Lista de opções",
     "boolean": "Sim ou não",
     "hierarchy_select": "CR ou localização",
+    "person": "Pessoa do cadastro (quem recebe o kit)",
 }
 
 MOVEMENT_TYPES = {
