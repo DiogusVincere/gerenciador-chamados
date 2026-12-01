@@ -417,3 +417,19 @@
 - **Busca geral** (GET /buscar, caixa no topo e tecla "/"): acha pessoas (com os itens), itens (Nº, IMEI, ICCID e linha, inclusive só os dígitos) e chamados ligados.
 - Os filtros Jinja ficam em `app/filters.py` (`fone`) e valem para todas as telas.
 - Testes: 22 passaram, incluindo `test_asset_management_flows_and_global_search`.
+
+### Busca com filtros e vários termos; filtros de chamados; configurações
+
+- **Busca geral** (`search_everything(texto, escopo)` e /buscar?em=...):
+  - Abas de filtro: Tudo, Pessoas, Itens, Linhas, ICCID, IMEI, Nº do aparelho, CR e Chamados.
+  - Linhas, ICCID, IMEI e Nº buscam no campo certo do item, e a linha aceita qualquer formatação.
+  - CR mostra as pessoas e os itens daquele CR.
+  - Linhas cadastradas que ainda não estão em nenhum chip também aparecem.
+  - **Vários de uma vez**: cola-se uma lista (por linha, vírgula, ; ou tab) e aparece "X buscados · Y encontrados · Z não encontrados", termo a termo, com o botão "Copiar os não encontrados".
+- **Lista de chamados**: filtro por tipo, "Só os meus" (técnico atual), vários números de chamado de uma vez, e o técnico com a data em cada linha. `list_tickets` ganhou `technician` e aceita vários números.
+- **Configurações**:
+  - título e abas em português simples (Tipos de item, CRs e locais, Equipe e sistema);
+  - "Novo tipo de item" fica recolhido;
+  - cada CR mostra 👤 pessoas · 📱 itens, com link para a busca;
+  - filtro na lista e "Cadastrar vários (colar do Excel)" via POST /configuracao/hierarquias/lote, que ignora códigos já existentes.
+- Testes: 23 passaram, incluindo `test_scoped_and_multi_search_ticket_filters_and_cr_batch`.

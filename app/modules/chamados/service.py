@@ -303,6 +303,7 @@ def list_tickets(
     template_id: Optional[int] = None,
     page: int = 1,
     per_page: int = 25,
+    technician: str = "",
 ) -> Dict[str, Any]:
     page = max(1, int(page or 1))
     per_page = max(10, min(100, int(per_page or 25)))
@@ -315,6 +316,15 @@ def list_tickets(
     if template_id:
         where.append("t.template_id = ?")
         params.append(template_id)
+    if technician:
+        where.append("t.technician = ?")
+        params.append(technician)
+    many = split_terms(search) if search else []
+    if len(many) > 1:
+        # Vários números de chamado de uma vez
+        where.append(f"t.external_ref IN ({', '.join('?' for _ in many)})")
+        params.extend(many)
+        search = ""
     if search:
         term = f"%{search.strip()}%"
         where.append(
@@ -1115,47 +1125,151 @@ def start_management_ticket(slug: str, external_ref: str, asset_ids: List[int], 
     return ticket_id
 
 
-def search_everything(term: str) -> Dict[str, Any]:
-    """Busca geral: pessoas, itens (Nº, IMEI, ICCID, linha, modelo) e chamados, já com os vínculos."""
+SEARCH_SCOPES = [
+    ("tudo", "Tudo"), ("pessoas", "Pessoas"), ("itens", "Itens"), ("linha", "Linhas"), ("iccid", "ICCID"),
+    ("imei", "IMEI"), ("numero", "Nº do aparelho"), ("cr", "CR"), ("chamados", "Chamados"),
+]
+_FIELD_SCOPES = {
+    "linha": ("numero_linha", "linha_vinculada"),
+    "iccid": ("iccid",),
+    "imei": ("imei_1", "imei_2", "imei_serial"),
+    "numero": ("numero_aparelho",),
+}
+
+
+def split_terms(text: str) -> List[str]:
+    """Vários termos de uma vez: um por linha, ou separados por vírgula / ponto e vírgula / tab."""
+    parts = [part.strip() for part in re.split(r"[\n;,\t]+", text or "")]
+    return list(dict.fromkeys(part for part in parts if part))
+
+
+def _assets_by_fields(conn, keys, term: str, exact: bool) -> List[int]:
+    digits = "".join(ch for ch in term if ch.isdigit())
+    value = digits if keys[0] in ("numero_linha", "imei_1", "iccid") and digits else term
+    clauses, params = [], []
+    for key in keys:
+        if exact:
+            clauses.append(f"CAST(json_extract(custom_data, '$.{key}') AS TEXT) = ?")
+            params.append(value)
+        else:
+            clauses.append(f"REPLACE(REPLACE(REPLACE(REPLACE(CAST(json_extract(custom_data, '$.{key}') AS TEXT), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?")
+            params.append(f"%{value}%")
+    return [row["id"] for row in conn.execute(
+        f"SELECT id FROM assets WHERE json_valid(custom_data) AND ({' OR '.join(clauses)}) LIMIT 50", params)]
+
+
+def _asset_cards(conn, ids: List[int]) -> List[Dict[str, Any]]:
+    if not ids:
+        return []
+    marks = ", ".join("?" for _ in ids)
+    rows = conn.execute(f"""
+        SELECT a.id, a.tag_code, a.display_name, a.status_key, a.current_holder, a.custom_data,
+               et.name AS type_name, et.statuses_schema,
+               CASE WHEN h.code <> '' THEN h.code || ' - ' || h.name ELSE h.name END AS hierarchy_name,
+               (SELECT t.id FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+                WHERE ta.asset_id = a.id AND t.status IN ('em_andamento', 'pausado') LIMIT 1) AS reserved_ticket_id
+        FROM assets a JOIN entity_types et ON et.id = a.type_id LEFT JOIN hierarchy_nodes h ON h.id = a.hierarchy_id
+        WHERE a.id IN ({marks})
+    """, ids).fetchall()
+    cards = []
+    for row in rows:
+        item = dict(row)
+        status = next((st for st in json.loads(item.pop("statuses_schema") or "[]") if st["key"] == item["status_key"]), {})
+        item["status_label"] = status.get("label", item["status_key"])
+        item["status_color"] = status.get("color", "slate")
+        try:
+            item["custom_data"] = json.loads(item["custom_data"] or "{}")
+        except ValueError:
+            item["custom_data"] = {}
+        cards.append(item)
+    order = {asset_id: n for n, asset_id in enumerate(ids)}
+    return sorted(cards, key=lambda card: order.get(card["id"], 0))
+
+
+def _search_one(term: str, scope: str) -> Dict[str, Any]:
     from app.modules.ativos import service as ativos
 
-    term = (term or "").strip()
-    if not term:
-        return {"people": [], "items": [], "tickets": []}
     folded = term.casefold()
     digits = "".join(ch for ch in term if ch.isdigit())
+    out = {"people": [], "items": [], "tickets": [], "crs": [], "lines": []}
 
-    people = []
-    for user in ativos.list_users():
-        haystack = " ".join(str(user.get(k) or "") for k in
-                            ("name", "registration", "cr_code", "cr_name", "role", "email", "address")).casefold()
-        if folded in haystack:
-            user["items"] = ativos.list_user_links(user["holder"], user["previous_holders"])["assets"]
-            people.append(user)
-    people = people[:15]
+    if scope in ("tudo", "pessoas"):
+        for user in ativos.list_users():
+            haystack = " ".join(str(user.get(k) or "") for k in
+                                ("name", "registration", "cr_code", "cr_name", "role", "email", "address")).casefold()
+            if folded in haystack:
+                user["items"] = ativos.list_user_links(user["holder"], user["previous_holders"])["assets"]
+                out["people"].append(user)
+        out["people"] = out["people"][:15]
 
-    found = {}
-    for query in dict.fromkeys([term] + ([digits] if len(digits) >= 6 and digits != term else [])):
-        for item in ativos.list_assets(per_page=30, search=query, include_reservation=True)["items"]:
-            found.setdefault(item["id"], item)
-    items = list(found.values())[:30]
-
-    tickets = {t["id"]: t for t in list_tickets(search=term, per_page=20)["items"]}
     with db_session() as conn:
-        extra_ids = set()
-        if items:
-            marks = ", ".join("?" for _ in items)
-            extra_ids |= {r["ticket_id"] for r in conn.execute(
-                f"SELECT DISTINCT ticket_id FROM ticket_assets WHERE asset_id IN ({marks})", [i["id"] for i in items])}
-        for person in people:
-            extra_ids |= {r["id"] for r in conn.execute(
-                "SELECT id FROM tickets WHERE state_json LIKE ? LIMIT 20", (f'%"{person["registration"]}"%',))}
-    for ticket_id in extra_ids - set(tickets):
+        if scope in _FIELD_SCOPES:
+            ids = _assets_by_fields(conn, _FIELD_SCOPES[scope], term, exact=scope == "numero")
+            out["items"] = _asset_cards(conn, ids)
+            if scope == "linha" and len(digits) >= 4:
+                used = {str(i["custom_data"].get("numero_linha") or i["custom_data"].get("linha_vinculada") or "") for i in out["items"]}
+                out["lines"] = [row["n"] for row in conn.execute(
+                    "SELECT json_extract(value_json, '$.number') AS n FROM app_settings WHERE key GLOB 'phone_line:*' "
+                    "AND key LIKE ? LIMIT 20", (f"%{digits}%",)) if row["n"] not in used]
+        elif scope in ("tudo", "itens"):
+            found = {}
+            for query in dict.fromkeys([term] + ([digits] if len(digits) >= 6 and digits != term else [])):
+                for item in ativos.list_assets(per_page=30, search=query, include_reservation=True)["items"]:
+                    found.setdefault(item["id"], item)
+            out["items"] = list(found.values())[:30]
+
+        if scope in ("tudo", "cr"):
+            for node in conn.execute("""
+                SELECT id, code, name, tree_name FROM hierarchy_nodes
+                WHERE code LIKE ? OR name LIKE ? ORDER BY code LIMIT 10
+            """, (f"%{term}%", f"%{term}%")):
+                people = [u for u in ativos.list_users() if u["hierarchy_id"] == node["id"]]
+                item_ids = [r["id"] for r in conn.execute("SELECT id FROM assets WHERE hierarchy_id = ? LIMIT 50", (node["id"],))]
+                out["crs"].append({"id": node["id"], "label": " - ".join(x for x in (node["code"], node["name"]) if x),
+                                   "tree": node["tree_name"], "people": people, "items": _asset_cards(conn, item_ids)})
+
+        if scope in ("tudo", "chamados"):
+            tickets = {t["id"]: t for t in list_tickets(search=term, per_page=20)["items"]}
+            extra = set()
+            if scope == "tudo":
+                if out["items"]:
+                    marks = ", ".join("?" for _ in out["items"])
+                    extra |= {r["ticket_id"] for r in conn.execute(
+                        f"SELECT DISTINCT ticket_id FROM ticket_assets WHERE asset_id IN ({marks})", [i["id"] for i in out["items"]])}
+                for person in out["people"]:
+                    extra |= {r["id"] for r in conn.execute(
+                        "SELECT id FROM tickets WHERE state_json LIKE ? LIMIT 20", (f'%"{person["registration"]}"%',))}
+            out["_extra_tickets"] = extra - set(tickets)
+            out["tickets"] = list(tickets.values())
+    for ticket_id in out.pop("_extra_tickets", set()):
         ticket = get_ticket(ticket_id)
         if ticket:
             phases = ticket["state"].get("phases", [])
             idx = int(ticket.get("current_phase_index") or 0)
             ticket["current_phase_title"] = phases[idx]["title"] if 0 <= idx < len(phases) else ""
-            tickets[ticket_id] = ticket
-    ordered = sorted(tickets.values(), key=lambda t: (t["status"] not in ("em_andamento", "pausado"), -t["id"]))
-    return {"people": people, "items": items, "tickets": ordered[:20]}
+            out["tickets"].append(ticket)
+    out["tickets"] = sorted(out["tickets"], key=lambda t: (t["status"] not in ("em_andamento", "pausado"), -t["id"]))[:20]
+    return out
+
+
+def search_everything(text: str, scope: str = "tudo") -> Dict[str, Any]:
+    """Busca geral com filtro e vários termos de uma vez. Para vários termos, diz o que achou de cada um."""
+    scope = scope if scope in dict(SEARCH_SCOPES) else "tudo"
+    terms = split_terms(text)
+    empty = {"people": [], "items": [], "tickets": [], "crs": [], "lines": [], "terms": [], "multi": False}
+    if not terms:
+        return empty
+    merged = dict(empty, multi=len(terms) > 1)
+    seen = {key: set() for key in ("people", "items", "tickets", "crs")}
+    for term in terms:
+        found = _search_one(term, scope)
+        hits = []
+        for key, ident in (("people", "registration"), ("items", "id"), ("tickets", "id"), ("crs", "id")):
+            for entry in found[key]:
+                hits.append((key, entry))
+                if entry[ident] not in seen[key]:
+                    seen[key].add(entry[ident])
+                    merged[key].append(entry)
+        merged["lines"] += [line for line in found["lines"] if line not in merged["lines"]]
+        merged["terms"].append({"term": term, "count": len(hits) + len(found["lines"]), "first": hits[0] if hits else None})
+    return merged

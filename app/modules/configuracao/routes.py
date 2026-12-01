@@ -75,6 +75,18 @@ def configuracao_index(
     cfg = load_config()
     dirs = ensure_data_directories()
 
+    # Quantas pessoas e itens usam cada CR / local
+    from app.database import db_session
+    usage = {}
+    with db_session() as conn:
+        for row in conn.execute("SELECT hierarchy_id AS h, COUNT(*) AS c FROM assets WHERE hierarchy_id IS NOT NULL GROUP BY hierarchy_id"):
+            usage.setdefault(row["h"], {"people": 0, "items": 0})["items"] = row["c"]
+        for row in conn.execute("""
+            SELECT CAST(json_extract(value_json, '$.hierarchy_id') AS INTEGER) AS h, COUNT(*) AS c
+            FROM app_settings WHERE key GLOB 'asset_user:*' GROUP BY h"""):
+            if row["h"]:
+                usage.setdefault(row["h"], {"people": 0, "items": 0})["people"] = row["c"]
+
     return templates.TemplateResponse(
         request,
         "configuracao/index.html",
@@ -86,6 +98,7 @@ def configuracao_index(
             trees=trees,
             tree_names=tree_names,
             selected_tree=selected_tree,
+            usage=usage,
             config_file=cfg,
             resolved_data_dir=str(dirs["data_dir"]),
             resolved_db_path=str(dirs["db_path"]),
@@ -267,6 +280,33 @@ def salvar_no_hierarquia(
         msg = f"Item '{name}' adicionado em '{target_tree}'."
 
     return _redirect(f"/configuracao?tab=hierarquias&tree={quote(target_tree)}", msg=msg)
+
+
+@router.post("/hierarquias/lote")
+async def cadastrar_varios_crs(request: Request):
+    """Vários CRs de uma vez (colar do Excel: código e nome). Os que já existem são mantidos."""
+    form = await request.form()
+    tree = str(form.get("tree_name") or "Centros de Custo (CR)").strip()
+    codes = [str(v).strip().upper() for v in form.getlist("row__code")]
+    names = [" ".join(str(v).split()) for v in form.getlist("row__name")]
+    existing = {str(n.get("code") or "").strip().upper() for n in service.list_hierarchy_trees().get(tree, [])}
+    created, skipped = 0, []
+    for code, name in zip(codes, names):
+        if not code and not name:
+            continue
+        if not name:
+            skipped.append(f"{code} (sem nome)")
+            continue
+        if code and code in existing:
+            skipped.append(f"{code} (já existe)")
+            continue
+        service.create_hierarchy_node(tree_name=tree, name=name, code=code, parent_id=None)
+        existing.add(code)
+        created += 1
+    url = f"/configuracao?tab=hierarquias&tree={quote(tree)}"
+    if skipped:
+        return _redirect(url, msg=f"{created} CR(s) cadastrado(s).", err="Não cadastrados: " + ", ".join(skipped))
+    return _redirect(url, msg=f"{created} CR(s) cadastrado(s).")
 
 
 @router.post("/hierarquias/{node_id}/excluir")

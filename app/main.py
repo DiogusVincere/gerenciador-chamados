@@ -88,14 +88,15 @@ app.include_router(armazenamento_router)
 
 
 @app.get("/buscar", response_class=HTMLResponse)
-def busca_geral(request: Request, q: str = ""):
+def busca_geral(request: Request, q: str = "", em: str = "tudo"):
     """Uma caixa só: acha pessoa, item, linha ou chamado e mostra o que está ligado a cada um."""
     from app.modules.chamados import routes as chamados_routes
     from app.modules.chamados import service as chamados_service
 
     return chamados_routes.templates.TemplateResponse(
         request, "busca.html",
-        chamados_routes._base_context(request, q=q, results=chamados_service.search_everything(q), active_nav=""),
+        chamados_routes._base_context(request, q=q, em=em, scopes=chamados_service.SEARCH_SCOPES,
+                                      results=chamados_service.search_everything(q, em), active_nav=""),
     )
 
 
