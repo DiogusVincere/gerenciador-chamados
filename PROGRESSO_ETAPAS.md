@@ -372,3 +372,14 @@
 - Modem FWA (5G CPE 5s), lido das imagens do passo a passo: login em 192.168.8.1, "5 GHz preferencial" ligado, rede renomeada para Sapore (a rede 5 GHz vira Sapore_5G), senha padrão nas duas redes, Avançar e tela Início com VIVO 5G/4G e dois ✓. Foi criada a tarefa "Modem conectado".
 - O texto do documento do FWA diz para manter o nome da rede, mas a imagem e o manual (6.3) mostram a rede "Sapore". Foi seguida a imagem.
 - Testes: 20 passaram. Um teste garante que nenhum roteiro contém senha.
+
+### Interface mais profissional e menos cliques no acompanhamento
+
+- Topo do chamado: o número copia com um clique, mostra para quem é (com o CR) e quem abriu, a situação atual e as **etapas com nome**. Clicar em uma etapa mostra os detalhes dela.
+- **Aparelhos e chips** ficam dentro da etapa que pede itens (`items_here` na rota), antes das tarefas. O cartão fica escondido nas etapas sem itens. O trecho está em `templates/chamados/_items.html`.
+- Adicionar item: a busca é ao vivo (Nº, IMEI, ICCID ou modelo) e cada resultado tem **"+ Adicionar" de 1 clique**. O cadastro rápido de um item já faz a busca por ele.
+- Linha: o técnico digita direto e a linha é **cadastrada sozinha** (a rota de destinatário chama `register_phone_line`). O resumo e as etiquetas mostram a linha formatada pelo filtro Jinja `fone`, por exemplo (19) 99876-5432.
+- Pessoa do kit: cargo, e-mail e endereço são editáveis no próprio cartão, e o que falta fica em laranja. Nova rota: POST /chamados/{id}/pessoa.
+- O rodapé da etapa mostra "X de Y tarefas obrigatórias". Os anexos ficam sempre visíveis e enviam ao escolher o arquivo. O histórico fica recolhido.
+- A lista de chamados virou uma tabela limpa: número, tipo, para quem é, etapa atual com barrinha de progresso, e abas com contagem.
+- Testes: 20 passaram, com o texto da busca de estoque e as linhas formatadas nas etiquetas ajustados.

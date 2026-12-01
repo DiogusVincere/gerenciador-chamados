@@ -21,7 +21,7 @@
     {{ row('tipo', 'Tipo', ticket.template_name_snapshot) }}
     {{ row('solicitante', 'Quem abriu', ticket.requester_name) }}
     {% if ticket.hierarchy_id %}{{ row('cr', 'CR', hierarchy_by_id.get(ticket.hierarchy_id)) }}{% endif %}
-    {% if ticket.state.line_number %}{{ row('linha', 'Linha', ticket.state.line_number) }}{% endif %}
+    {% if ticket.state.line_number %}{{ row('linha', 'Linha', ticket.state.line_number | fone) }}{% endif %}
   </dl>
 
   {% if ticket.kit_person %}
@@ -51,11 +51,11 @@
       <dl class="mt-1">
         {{ row('item-' ~ a.asset_id ~ '-quem', 'Recebe', who) }}
         {% if hierarchy_by_id.get(cr_id) %}{{ row('item-' ~ a.asset_id ~ '-cr', 'CR', hierarchy_by_id.get(cr_id)) }}{% endif %}
-        {% if a.is_chip %}{{ row('item-' ~ a.asset_id ~ '-linha', 'Linha', a.item_line) }}
+        {% if a.is_chip %}{{ row('item-' ~ a.asset_id ~ '-linha', 'Linha', a.item_line | fone) }}
         {% else %}
           {% for c in a.chips %}
           {{ row('item-' ~ c.asset_id ~ '-iccid', 'Chip', c.tag_code) }}
-          {{ row('item-' ~ c.asset_id ~ '-linha', 'Linha', c.item_line) }}
+          {{ row('item-' ~ c.asset_id ~ '-linha', 'Linha', c.item_line | fone) }}
           {% else %}{{ row('item-' ~ a.asset_id ~ '-chip', 'Chip', '') }}{% endfor %}
         {% endif %}
         {% if a.link_notes %}{{ row('item-' ~ a.asset_id ~ '-obs', 'Obs.', a.link_notes) }}{% endif %}
@@ -101,7 +101,7 @@
 {% if ticket.requester_name %}Quem abriu: {{ ticket.requester_name }}
 {% endif %}{% if ticket.kit_person %}Responsável: {{ ticket.kit_person.name }} (mat. {{ ticket.kit_person.registration }}) · CR {{ hierarchy_by_id.get(ticket.kit_person.hierarchy_id, '-') }}{% if ticket.kit_person.email %} · {{ ticket.kit_person.email }}{% endif %}
 {% if ticket.kit_person.address %}Endereço: {{ ticket.kit_person.address }}
-{% endif %}{% endif %}{% for a in ticket.linked_assets if not a.device_id %}{% set who = a.delivered_to if a.delivered_at else (a.recipient.holder if a.recipient else '') %}- {{ a.type_name }}: {{ a.display_name }} ({{ a.tag_code }}){% if who %} → {{ who }}{% endif %}{% for c in a.chips %} · Chip ICCID {{ c.tag_code }}{% if c.item_line %} · Linha {{ c.item_line }}{% endif %}{% endfor %}{% if a.is_chip and a.item_line %} · Linha {{ a.item_line }}{% endif %}{% if a.delivered_at %} · Entregue{% endif %}
+{% endif %}{% endif %}{% for a in ticket.linked_assets if not a.device_id %}{% set who = a.delivered_to if a.delivered_at else (a.recipient.holder if a.recipient else '') %}- {{ a.type_name }}: {{ a.display_name }} ({{ a.tag_code }}){% if who %} → {{ who }}{% endif %}{% for c in a.chips %} · Chip ICCID {{ c.tag_code }}{% if c.item_line %} · Linha {{ c.item_line | fone }}{% endif %}{% endfor %}{% if a.is_chip and a.item_line %} · Linha {{ a.item_line | fone }}{% endif %}{% if a.delivered_at %} · Entregue{% endif %}
 {% endfor %}{% for phase in ticket.state.phases %}{% set answers = phase.get('field_values', {}) %}{% for t in phase.tasks if t.done %}✓ {{ t.label }}
 {% endfor %}{% for field in phase.fields if answers.get(field.key) not in ('', none) and field.field_type not in ('hierarchy_select', 'person') %}{{ field.label }}: {{ answers[field.key] }}
 {% endfor %}{% if phase.phase_notes %}Obs.: {{ phase.phase_notes }}

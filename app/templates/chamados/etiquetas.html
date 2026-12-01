@@ -35,7 +35,7 @@
   <section class="label">
     <h2>Pacotinho do chip</h2>
     <div class="row"><b>Linha</b></div>
-    <div class="big">{{ val(line) }}</div>
+    <div class="big">{{ val(line | fone) }}</div>
     <div class="row"><b>CR</b> {{ val(cr) }}</div>
     {% if iccid %}<div class="row"><b>ICCID</b> {{ iccid }}</div>{% endif %}
   </section>
@@ -52,7 +52,7 @@
   <section class="label">
     <h2>Kit</h2>
     <div class="row"><b>Responsável</b> {{ val(person.name if person else '') }}</div>
-    <div class="row"><b>Linha</b> {{ val(line) }}</div>
+    <div class="row"><b>Linha</b> {{ val(line | fone) }}</div>
     <div class="row"><b>CR</b> {{ val(cr) }}</div>
     <div class="row"><b>Chamado</b> #{{ ticket.external_ref }}</div>
   </section>

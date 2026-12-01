@@ -347,12 +347,23 @@ def list_tickets(
         )
         items.append(d)
 
+    # Para quem é cada chamado (pessoa do kit) e quantos há em cada situação
+    with db_session() as conn:
+        names = {}
+        for d in items:
+            reg = kit_recipient(d["state"])
+            if reg and reg not in names:
+                names[reg] = (get_registered_user(conn, reg) or {}).get("name", "")
+            d["kit_name"] = names.get(reg, "") if reg else ""
+        counts = {row["status"]: row["c"] for row in conn.execute("SELECT status, COUNT(*) AS c FROM tickets GROUP BY status")}
+
     return {
         "items": items,
         "total": total,
         "page": page,
         "pages": pages,
         "per_page": per_page,
+        "counts": counts,
     }
 
 
