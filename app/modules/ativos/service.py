@@ -432,15 +432,42 @@ def _normalize_field_value(field: Dict[str, Any], form_value: Any) -> Any:
 def intake_fields(fields: List[Dict[str, Any]]) -> Dict[str, Any]:
     text_fields = {field["key"]: field for field in fields if field.get("field_type") == "text"}
     barcode = next((text_fields[key] for key in ("imei_1", "iccid", "imei_serial") if key in text_fields), None)
-    individual_keys = {"imei_2", "numero_serie", "puk"}
+    individual_keys = {"numero_aparelho", "imei_2", "numero_serie", "puk"}
     deferred_keys = {"linha_vinculada", "numero_linha"}
     return {
         "barcode": barcode,
         "model": text_fields.get("marca_modelo"),
         "individual_keys": individual_keys,
         "deferred_keys": deferred_keys,
-        "batch_allowed": not any(field.get("required") and field["key"] in individual_keys for field in fields),
+        "batch_allowed": True,
+        # Colunas da planilha de entrada: um valor por item
+        "columns": [field for key in ("numero_aparelho", "imei_1", "iccid", "imei_serial", "imei_2", "numero_serie", "puk")
+                    for field in fields if field["key"] == key],
     }
+
+
+def list_models(type_id: int) -> List[str]:
+    """Modelos já cadastrados para sugerir no campo (evita digitar diferente)."""
+    with db_session() as conn:
+        return [row["display_name"] for row in conn.execute(
+            "SELECT DISTINCT display_name FROM assets WHERE type_id = ? ORDER BY display_name COLLATE NOCASE", (type_id,))]
+
+
+def stock_summary() -> List[Dict[str, Any]]:
+    """Quantos itens de cada tipo estão disponíveis, em uso e no total."""
+    with db_session() as conn:
+        types = conn.execute("SELECT id, name, statuses_schema FROM entity_types ORDER BY sort_order, id").fetchall()
+        counts = {}
+        for row in conn.execute("SELECT type_id, status_key, COUNT(*) AS c FROM assets GROUP BY type_id, status_key"):
+            counts.setdefault(row["type_id"], {})[row["status_key"]] = row["c"]
+    summary = []
+    for item in types:
+        default = _get_default_status(json.loads(item["statuses_schema"] or "[]"))
+        by_status = counts.get(item["id"], {})
+        summary.append({"id": item["id"], "name": item["name"], "available": by_status.get(default, 0),
+                        "in_use": by_status.get("em_uso", 0), "total": sum(by_status.values()),
+                        "default_status": default})
+    return summary
 
 
 def _validate_asset_code(conn, type_id: int, code: str, barcode_key: Optional[str],
@@ -472,8 +499,10 @@ def create_assets(
     technician: str,
     *,
     batch: bool = False,
+    per_item: Optional[List[Dict[str, Any]]] = None,
 ) -> List[int]:
     display_name = display_name.strip()
+    per_item = per_item or [{} for _ in codes]
     if not display_name or not codes or any(not code for code in codes):
         raise ValueError("Informe o nome ou modelo e pelo menos um código.")
     if len(codes) > 500:
@@ -494,8 +523,6 @@ def create_assets(
 
         fields = json.loads(type_row["fields_schema"] or "[]")
         intake = intake_fields(fields)
-        if batch and not intake["batch_allowed"]:
-            raise ValueError("Este tipo tem dados individuais obrigatórios. Cadastre um item por vez.")
         barcode_key = intake["barcode"]["key"] if intake["barcode"] else None
         model_key = intake["model"]["key"] if intake["model"] else None
         status_key = _get_default_status(json.loads(type_row["statuses_schema"] or "[]"))
@@ -505,6 +532,9 @@ def create_assets(
             if key == barcode_key or key == model_key:
                 continue
             if key in intake["deferred_keys"]:
+                common_data[key] = ""
+                continue
+            if key in intake["individual_keys"] and per_item and any(key in item for item in per_item):
                 common_data[key] = ""
                 continue
             raw = "" if batch and key in intake["individual_keys"] else custom_values.get(key, "")
@@ -523,6 +553,20 @@ def create_assets(
             custom_data = dict(common_data)
             if barcode_key:
                 custom_data[barcode_key] = code
+            fields_by_key = {field["key"]: field for field in fields}
+            for key, raw in (per_item[line - 1] if line - 1 < len(per_item) else {}).items():
+                field = fields_by_key.get(key)
+                if not field or key == barcode_key:
+                    continue
+                if field.get("required") and not str(raw).strip():
+                    raise ValueError(f'Item {line}: preencha “{field["label"]}”.')
+                custom_data[key] = _normalize_field_value(field, raw)
+            number = str(custom_data.get("numero_aparelho") or "").strip()
+            if number and conn.execute(
+                "SELECT 1 FROM assets WHERE type_id = ? AND json_extract(custom_data, '$.numero_aparelho') = ? LIMIT 1",
+                (type_id, number),
+            ).fetchone():
+                raise ValueError(f"Item {line}: o Nº do aparelho {number} já existe.")
 
             cur = conn.execute(
                 """

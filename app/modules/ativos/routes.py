@@ -73,6 +73,7 @@ def ativos_index(
         _base_context(
             request,
             result=result,
+            summary=service.stock_summary(),
             entity_types=entity_types,
             hierarchy_nodes=hierarchy_nodes,
             q=q,
@@ -83,25 +84,42 @@ def ativos_index(
     )
 
 
-def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=None, error: str = "", *, compact=False):
+def _grid_rows(form, keys):
+    """Lê as linhas da planilha (row__<campo>) e ignora linhas totalmente vazias."""
+    columns = {key: [str(v) for v in form.getlist(f"row__{key}")] for key in keys}
+    total = max((len(v) for v in columns.values()), default=0)
+    rows = []
+    for index in range(total):
+        row = {key: (columns[key][index] if index < len(columns[key]) else "").strip() for key in keys}
+        if any(row.values()):
+            rows.append(row)
+    return rows
+
+
+def _render_intake(request: Request, type_id: Optional[int], batch: bool = False, form=None, error: str = "",
+                   *, compact=False, rows=None):
     entity_types = config_service.list_entity_types()
     selected = next((item for item in entity_types if item["id"] == type_id), None)
     if selected is None and entity_types:
         selected = entity_types[0]
     intake = service.intake_fields(selected["fields"] if selected else [])
     hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    columns = intake["columns"] or [{"key": "tag_code", "label": "Código / Patrimônio", "required": True}]
+    shared = [field for field in (selected["fields"] if selected else [])
+              if field not in columns and field != intake["model"] and field["key"] not in intake["deferred_keys"]]
     return templates.TemplateResponse(
         request,
-        "ativos/form.html",
+        "ativos/intake.html",
         _base_context(
             request,
-            asset=None,
             entity_types=entity_types,
             selected_type=selected,
             hierarchy_nodes=hierarchy_nodes,
-            is_edit=False,
             intake=intake,
-            batch=batch and not compact and intake["batch_allowed"],
+            columns=columns,
+            shared_fields=shared,
+            models=service.list_models(selected["id"]) if selected else [],
+            rows=rows or [],
             compact=compact,
             form_values=form or {},
             err=error or request.query_params.get("err", ""),
@@ -112,22 +130,40 @@ def _render_intake(request: Request, type_id: Optional[int], batch: bool, form=N
 
 @router.get("/novo", response_class=HTMLResponse)
 def novo_asset(request: Request, type_id: Optional[int] = None, lote: bool = False, rapido: bool = False):
-    return _render_intake(request, type_id, lote, compact=rapido)
+    return _render_intake(request, type_id, compact=rapido)
 
 
 @router.post("/novo")
 async def criar_asset(request: Request, rapido: bool = False):
     form = await request.form()
-    batch = not rapido and form.get("fixed_batch") == "1"
     type_id = None
+    rows = []
     try:
         type_id = int(form.get("type_id", ""))
-        custom_values = {key: value for key, value in form.items() if not key.startswith("fixed_")}
-        hierarchy_raw = str(form.get("fixed_hierarchy_id", "")).strip()
-        if batch:
-            codes = [line.strip() for line in str(form.get("fixed_codes", "")).splitlines() if line.strip()]
+        entity = next((t for t in config_service.list_entity_types() if t["id"] == type_id), None)
+        if not entity:
+            raise ValueError("Tipo de item inválido.")
+        intake = service.intake_fields(entity["fields"])
+        barcode_key = intake["barcode"]["key"] if intake["barcode"] else "tag_code"
+        keys = [field["key"] for field in intake["columns"]] or ["tag_code"]
+        if form.getlist(f"row__{barcode_key}"):
+            rows = _grid_rows(form, keys)
+        elif form.get("fixed_batch") == "1":  # formato antigo: um código por linha
+            rows = [{barcode_key: line.strip()} for line in str(form.get("fixed_codes", "")).splitlines() if line.strip()]
         else:
-            codes = [str(form.get("fixed_tag_code", "")).strip()]
+            rows = [{barcode_key: str(form.get("fixed_tag_code", "")).strip()}]
+        if not rows:
+            raise ValueError("Informe pelo menos um item.")
+        missing = [str(n) for n, row in enumerate(rows, 1) if not row.get(barcode_key)]
+        if missing:
+            raise ValueError(f"Falta o código ({intake['barcode']['label'] if intake['barcode'] else 'código'}) "
+                             f"na linha {', '.join(missing)}.")
+        codes = [row[barcode_key] for row in rows]
+        repeated = sorted({code for code in codes if codes.count(code) > 1})
+        if repeated:
+            raise ValueError(f"Código repetido na lista: {', '.join(repeated)}.")
+        custom_values = {key: value for key, value in form.items() if not key.startswith(("fixed_", "row__"))}
+        hierarchy_raw = str(form.get("fixed_hierarchy_id", "")).strip()
         asset_ids = service.create_assets(
             type_id=type_id,
             codes=codes,
@@ -136,25 +172,30 @@ async def criar_asset(request: Request, rapido: bool = False):
             notes=str(form.get("fixed_notes", "")),
             custom_values=custom_values,
             technician=_base_context(request)["current_technician"],
-            batch=batch,
+            batch=len(codes) > 1,
+            per_item=[{k: v for k, v in row.items() if k != barcode_key} for row in rows],
         )
         if rapido:
             asset = service.get_asset(asset_ids[0])
             return templates.TemplateResponse(
                 request, "chamados/quick_done.html", {"result": {
                     "kind": "asset", "id": asset["id"], "type": asset["type_slug"],
-                    "label": f"{asset['type_name']} - {asset['tag_code']} - {asset['display_name']}",
+                    "label": f"{asset['type_name']} · {asset['tag_code']} · {asset['display_name']}",
                 }},
             )
-        if batch:
-            return _redirect(f"/ativos?type_id={type_id}", msg=f"Itens cadastrados em estoque: {len(asset_ids)}.")
-        return _redirect(f"/ativos/{asset_ids[0]}", msg="Ativo cadastrado em estoque.")
+        if len(asset_ids) > 1:
+            return _redirect(f"/ativos?type_id={type_id}", msg=f"{len(asset_ids)} itens cadastrados no estoque.")
+        return _redirect(f"/ativos/{asset_ids[0]}", msg="Item cadastrado no estoque.")
     except ValueError as exc:
-        return _render_intake(request, type_id, batch, form, str(exc), compact=rapido)
+        return _render_intake(request, type_id, form=form, error=str(exc), compact=rapido, rows=rows)
 
 
-def _render_users(request: Request, matricula: str = "", *, compact=False, error="", submitted=None):
+def _render_users(request: Request, matricula: str = "", *, compact=False, error="", submitted=None,
+                  q: str = "", batch_rows=None, show_batch=False):
     users = [] if compact else service.list_users()
+    term = q.strip().casefold()
+    shown = [u for u in users if not term or term in " ".join(
+        str(u.get(k) or "") for k in ("name", "registration", "cr_code", "cr_name", "role", "email")).casefold()]
     user = next((item for item in users if item["registration"] == matricula), None)
     hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
     return templates.TemplateResponse(
@@ -163,6 +204,7 @@ def _render_users(request: Request, matricula: str = "", *, compact=False, error
         _base_context(
             request, users=users, user=user, hierarchy_nodes=hierarchy_nodes,
             compact=compact, submitted=submitted or {}, err=error or request.query_params.get("err", ""),
+            shown_users=shown, q=q, batch_rows=batch_rows or [], show_batch=show_batch or bool(batch_rows),
             links=service.list_user_links(user["holder"], user["previous_holders"]) if user else None,
         ),
         status_code=422 if error else 200,
@@ -170,8 +212,39 @@ def _render_users(request: Request, matricula: str = "", *, compact=False, error
 
 
 @router.get("/usuarios", response_class=HTMLResponse)
-def usuarios_ativos(request: Request, matricula: str = "", rapido: bool = False):
-    return _render_users(request, matricula, compact=rapido)
+def usuarios_ativos(request: Request, matricula: str = "", rapido: bool = False, q: str = "", lote: bool = False):
+    return _render_users(request, matricula, compact=rapido, q=q, show_batch=lote)
+
+
+@router.post("/usuarios/lote")
+async def cadastrar_pessoas_em_lote(request: Request):
+    """Várias pessoas de uma vez (colar do Excel). CR pelo código; se não existir, cria com o nome do CR."""
+    form = await request.form()
+    keys = ["name", "registration", "cr_code", "cr_name", "role", "email", "address"]
+    rows = _grid_rows(form, keys)
+    nodes = [n for nodes in config_service.list_hierarchy_trees().values() for n in nodes]
+    by_code = {}
+    for node in nodes:
+        if node.get("code"):
+            by_code.setdefault(str(node["code"]).strip().upper(), node["id"])
+    created, failed = 0, []
+    for number, row in enumerate(rows, 1):
+        code = row["cr_code"].upper()
+        hierarchy_id = by_code.get(code)
+        try:
+            service.create_user(row["name"], row["registration"], hierarchy_id,
+                                cr_code="" if hierarchy_id else code, cr_name="" if hierarchy_id else row["cr_name"],
+                                email=row["email"], address=row["address"], role=row["role"])
+            created += 1
+            if not hierarchy_id and code:
+                nodes = [n for ns in config_service.list_hierarchy_trees().values() for n in ns]
+                by_code = {str(n["code"]).strip().upper(): n["id"] for n in nodes if n.get("code")}
+        except ValueError as exc:
+            failed.append({**row, "error": f"Linha {number}: {exc}"})
+    if failed:
+        return _render_users(request, error=f"{created} cadastrada(s). Corrija as linhas abaixo e envie de novo.",
+                             batch_rows=failed)
+    return _redirect("/ativos/usuarios", msg=f"{created} pessoa(s) cadastrada(s).")
 
 
 @router.post("/usuarios")

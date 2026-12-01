@@ -1,146 +1,90 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="space-y-5">
-  <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+{% set badge = {'emerald': 'bg-emerald-50 text-emerald-700', 'blue': 'bg-blue-50 text-blue-700', 'amber': 'bg-amber-50 text-amber-800',
+                 'rose': 'bg-rose-50 text-rose-700', 'purple': 'bg-purple-50 text-purple-700'} %}
+{% set base = {'q': q, 'type_id': selected_type or '', 'status': selected_status, 'hierarchy_id': selected_hierarchy or ''} %}
+<div class="mx-auto max-w-6xl space-y-5">
+  <header class="flex flex-wrap items-end justify-between gap-3">
     <div>
-      <p class="text-xs font-bold uppercase text-blue-700">Controle de ativos</p>
       <h1 class="text-2xl font-bold text-slate-900">Estoque</h1>
-      <p class="text-sm text-slate-500">{{ result['total'] }} ativo(s) encontrado(s)</p>
+      <p class="text-sm text-slate-500">{{ result['total'] }} item(ns){% if q or selected_type or selected_status or selected_hierarchy %} com os filtros{% endif %}</p>
     </div>
-    <a href="/ativos/novo" class="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700">+ Novo ativo</a>
-  </div>
+    <a href="/ativos/novo{% if selected_type %}?type_id={{ selected_type }}{% endif %}"
+       class="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">+ Entrada no estoque</a>
+  </header>
 
-  <form method="get" action="/ativos" class="grid grid-cols-1 md:grid-cols-12 gap-3 bg-white border border-slate-200 rounded-xl p-4">
-    <div class="md:col-span-4">
-      <label class="block text-xs font-bold text-slate-600 mb-1">Buscar</label>
-      <input name="q" value="{{ q }}" placeholder="Código, nome, responsável ou CR" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-    </div>
-    <div class="md:col-span-3">
-      <label class="block text-xs font-bold text-slate-600 mb-1">Tipo</label>
-      <select name="type_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-        <option value="">Todos</option>
-        {% for type in entity_types %}
-          <option value="{{ type.id }}" {% if selected_type == type.id %}selected{% endif %}>{{ type.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="md:col-span-2">
-      <label class="block text-xs font-bold text-slate-600 mb-1">Status</label>
-      <select name="status" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-        <option value="">Todos</option>
-        {% set ns = namespace(statuses=[]) %}
-        {% for type in entity_types %}
-          {% for status in type.statuses %}
-            {% if status.key not in ns.statuses %}
-              {% set ns.statuses = ns.statuses + [status.key] %}
-              <option value="{{ status.key }}" {% if selected_status == status.key %}selected{% endif %}>{{ status.label }}</option>
-            {% endif %}
-          {% endfor %}
-        {% endfor %}
-      </select>
-    </div>
-    <div class="md:col-span-2">
-      <label class="block text-xs font-bold text-slate-600 mb-1">CR / Localização</label>
-      <select name="hierarchy_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-        <option value="">Todas</option>
-        {% for node in hierarchy_nodes %}
-          <option value="{{ node.id }}" {% if selected_hierarchy == node.id %}selected{% endif %}>{{ node.full_path }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="md:col-span-1 flex items-end">
-      <button type="submit" class="w-full h-10 rounded-lg bg-slate-800 text-white text-sm font-bold hover:bg-slate-900">Filtrar</button>
-    </div>
-  </form>
-
-  <div class="hidden md:block bg-white border border-slate-200 rounded-xl overflow-hidden">
-    <div class="overflow-x-auto">
-      <table class="w-full divide-y divide-slate-200">
-        <thead class="bg-slate-50">
-          <tr class="text-left text-xs font-bold uppercase text-slate-500">
-            <th class="px-4 py-3">Ativo</th>
-            <th class="px-4 py-3">Tipo</th>
-            <th class="px-4 py-3">Status</th>
-            <th class="px-4 py-3">Responsável</th>
-            <th class="px-4 py-3">CR / Localização</th>
-            <th class="px-4 py-3"></th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          {% for asset in result['items'] %}
-          <tr class="text-sm hover:bg-slate-50">
-            <td class="px-4 py-3">
-              <a href="/ativos/{{ asset.id }}" class="font-bold text-slate-900 hover:text-blue-700">{{ asset.display_name }}</a>
-              <div class="text-xs text-slate-500 font-mono">{{ asset.tag_code }}</div>
-              {% if asset.table_fields %}
-                <div class="flex flex-wrap gap-1.5 mt-1">
-                  {% for tf in asset.table_fields %}
-                    <span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                      <strong class="text-slate-500">{{ tf.label }}:</strong> {{ tf.value }}
-                    </span>
-                  {% endfor %}
-                </div>
-              {% endif %}
-            </td>
-            <td class="px-4 py-3 text-slate-600">{{ asset.type_name }}</td>
-            <td class="px-4 py-3">
-              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold
-                {% if asset.status_color == 'emerald' %}bg-emerald-100 text-emerald-800
-                {% elif asset.status_color == 'blue' %}bg-blue-100 text-blue-800
-                {% elif asset.status_color == 'amber' %}bg-amber-100 text-amber-800
-                {% elif asset.status_color == 'rose' %}bg-rose-100 text-rose-800
-                {% elif asset.status_color == 'purple' %}bg-purple-100 text-purple-800
-                {% else %}bg-slate-100 text-slate-700{% endif %}">
-                {{ asset.status_label }}
-              </span>
-            </td>
-            <td class="px-4 py-3 text-slate-600">{{ asset.current_holder or '-' }}</td>
-            <td class="px-4 py-3 text-slate-600">{{ asset.hierarchy_name or '-' }}</td>
-            <td class="px-4 py-3 text-right"><a href="/ativos/{{ asset.id }}" class="text-blue-600 text-xs font-bold">Abrir</a></td>
-          </tr>
-          {% else %}
-          <tr><td colspan="6" class="px-4 py-10 text-center text-sm text-slate-500">Nenhum ativo encontrado.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="md:hidden space-y-3">
-    {% for asset in result['items'] %}
-    <article class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-      <div class="flex items-start justify-between gap-3">
-        <div class="min-w-0">
-          <a href="/ativos/{{ asset.id }}" class="block font-bold text-slate-900 leading-snug">{{ asset.display_name }}</a>
-          <div class="text-xs text-slate-500 font-mono mt-1 break-all">{{ asset.tag_code }}</div>
-        </div>
-        <a href="/ativos/{{ asset.id }}" class="shrink-0 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold">Abrir</a>
-      </div>
-      <div class="grid grid-cols-2 gap-x-3 gap-y-2 mt-4 pt-3 border-t border-slate-100 text-xs">
-        <div><span class="block text-slate-400">Tipo</span><strong class="text-slate-700">{{ asset.type_name }}</strong></div>
-        <div><span class="block text-slate-400">Status</span><strong class="text-slate-700">{{ asset.status_label }}</strong></div>
-        <div><span class="block text-slate-400">Responsável</span><strong class="text-slate-700">{{ asset.current_holder or '-' }}</strong></div>
-        <div><span class="block text-slate-400">CR / Localização</span><strong class="text-slate-700">{{ asset.hierarchy_name or '-' }}</strong></div>
-      </div>
-      {% if asset.table_fields %}
-      <div class="flex flex-wrap gap-1.5 mt-3">
-        {% for tf in asset.table_fields %}
-        <span class="text-[11px] px-2 py-1 rounded-md bg-slate-100 text-slate-700">{{ tf.label }}: {{ tf.value }}</span>
-        {% endfor %}
-      </div>
-      {% endif %}
-    </article>
-    {% else %}
-    <div class="bg-white border border-slate-200 rounded-xl px-4 py-10 text-center text-sm text-slate-500">Nenhum ativo encontrado.</div>
+  {# Resumo por tipo: clicar filtra pelos disponíveis daquele tipo #}
+  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    {% for item in summary %}
+    <a href="/ativos?type_id={{ item.id }}&amp;status={{ item.default_status }}"
+       class="rounded-2xl border bg-white p-4 shadow-sm transition hover:border-blue-300 {{ 'border-blue-500 ring-2 ring-blue-100' if selected_type == item.id else 'border-slate-200' }}">
+      <p class="truncate text-sm font-semibold text-slate-600">{{ item.name }}</p>
+      <p class="mt-1 text-2xl font-bold {{ 'text-amber-600' if item.available == 0 else 'text-slate-900' }}">{{ item.available }}
+        <span class="text-sm font-medium text-slate-500">disponíveis</span></p>
+      <p class="text-xs text-slate-400">{{ item.in_use }} em uso · {{ item.total }} no total</p>
+    </a>
     {% endfor %}
   </div>
 
+  <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <form method="get" action="/ativos" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+      <input type="search" name="q" value="{{ q }}" aria-label="Buscar no estoque" placeholder="🔎 Nº, IMEI, ICCID, modelo, pessoa ou CR… (Enter)"
+             class="min-w-[220px] grow rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+      <select name="type_id" onchange="this.form.submit()" aria-label="Tipo" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <option value="">Todos os tipos</option>
+        {% for type in entity_types %}<option value="{{ type.id }}" {% if selected_type == type.id %}selected{% endif %}>{{ type.name }}</option>{% endfor %}
+      </select>
+      <select name="status" onchange="this.form.submit()" aria-label="Situação" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <option value="">Todas as situações</option>
+        {% set ns = namespace(statuses=[]) %}
+        {% for type in entity_types %}{% for status in type.statuses %}{% if status.key not in ns.statuses %}
+          {% set ns.statuses = ns.statuses + [status.key] %}
+          <option value="{{ status.key }}" {% if selected_status == status.key %}selected{% endif %}>{{ status.label }}</option>
+        {% endif %}{% endfor %}{% endfor %}
+      </select>
+      <select name="hierarchy_id" onchange="this.form.submit()" aria-label="CR" class="max-w-[220px] rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <option value="">Todos os CRs</option>
+        {% for node in hierarchy_nodes %}<option value="{{ node.id }}" {% if selected_hierarchy == node.id %}selected{% endif %}>{{ node.full_path }}</option>{% endfor %}
+      </select>
+      {% if q or selected_type or selected_status or selected_hierarchy %}
+      <a href="/ativos" class="px-2 text-sm font-semibold text-slate-500 hover:text-slate-800">Limpar</a>
+      {% endif %}
+    </form>
+
+    <ul class="divide-y divide-slate-100">
+      {% for asset in result['items'] %}
+      {% set number = asset.custom_data.numero_aparelho if asset.custom_data is mapping else '' %}
+      <li>
+        <a href="/ativos/{{ asset.id }}" class="group grid gap-x-4 gap-y-1 px-4 py-3 hover:bg-slate-50 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_140px] sm:items-center sm:px-5">
+          <span class="min-w-0">
+            <span class="block truncate font-semibold text-slate-900 group-hover:text-blue-700">
+              {% if number %}<span class="mr-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white">Nº {{ number }}</span>{% endif %}{{ asset.display_name }}
+            </span>
+            <span class="block truncate font-mono text-xs text-slate-500">{{ asset.type_name }} · {{ asset.tag_code }}</span>
+          </span>
+          <span class="min-w-0 text-sm text-slate-600">
+            <span class="block truncate">{{ asset.current_holder or 'No estoque' }}</span>
+            {% if asset.hierarchy_name %}<span class="block truncate text-xs text-slate-400">CR {{ asset.hierarchy_name }}</span>{% endif %}
+          </span>
+          <span>
+            <span class="inline-block rounded-full px-2.5 py-1 text-xs font-semibold {{ badge.get(asset.status_color, 'bg-slate-100 text-slate-600') }}">{{ asset.status_label }}</span>
+          </span>
+        </a>
+      </li>
+      {% else %}
+      <li class="px-6 py-12 text-center">
+        <p class="text-slate-500">Nenhum item encontrado.</p>
+        <a href="/ativos/novo" class="mt-3 inline-block text-sm font-semibold text-blue-700">+ Dar entrada no estoque</a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
   {% if result['pages'] > 1 %}
   <nav class="flex items-center justify-center gap-2">
-    {% set base = {'q': q, 'type_id': selected_type or '', 'status': selected_status, 'hierarchy_id': selected_hierarchy or ''} | urlencode %}
     {% for page_num in range(1, result['pages'] + 1) %}
       {% if page_num == 1 or page_num == result['pages'] or (page_num >= result['page'] - 2 and page_num <= result['page'] + 2) %}
-        <a href="/ativos?{{ base }}&page={{ page_num }}" class="w-9 h-9 inline-flex items-center justify-center rounded-lg text-sm font-bold {{ 'bg-blue-600 text-white' if page_num == result['page'] else 'bg-white border border-slate-200 text-slate-700' }}">{{ page_num }}</a>
+        <a href="/ativos?{{ base | urlencode }}&amp;page={{ page_num }}" class="inline-flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold {{ 'bg-blue-600 text-white' if page_num == result['page'] else 'border border-slate-200 bg-white text-slate-700' }}">{{ page_num }}</a>
       {% elif page_num == result['page'] - 3 or page_num == result['page'] + 3 %}
         <span class="text-slate-400">…</span>
       {% endif %}

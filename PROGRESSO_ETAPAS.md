@@ -383,3 +383,17 @@
 - O rodapé da etapa mostra "X de Y tarefas obrigatórias". Os anexos ficam sempre visíveis e enviam ao escolher o arquivo. O histórico fica recolhido.
 - A lista de chamados virou uma tabela limpa: número, tipo, para quem é, etapa atual com barrinha de progresso, e abas com contagem.
 - Testes: 20 passaram, com o texto da busca de estoque e as linhas formatadas nas etiquetas ajustados.
+
+### Estoque e Pessoas: telas novas e cadastro em lote por planilha
+
+- **Entrada no estoque** (`templates/ativos/intake.html`, GET/POST /ativos/novo):
+  - O tipo é escolhido em abas.
+  - "O que é igual para todos" guarda o modelo (com sugestões dos modelos já cadastrados), o CR e os campos comuns.
+  - "Os itens" é uma planilha com uma linha por item. As colunas são Nº do aparelho, IMEI/ICCID e os campos individuais (IMEI 2, nº de série, PUK).
+  - Aceita colar do Excel. O Enter do leitor pula para a próxima linha. Códigos repetidos ficam em vermelho.
+  - Um ou vários itens na mesma tela. O formato antigo (`fixed_codes`) continua aceito.
+- `create_assets` ganhou `per_item` (valores por item) e barra Nº do aparelho repetido. Também foram criados `list_models` e `stock_summary`. "Nº do aparelho" virou campo individual.
+- **Lista do estoque:** cartões por tipo com disponíveis, em uso e total (clicar filtra), filtros que aplicam sozinhos, "Limpar", Nº do aparelho em destaque e a situação colorida.
+- **Pessoas:** lista com busca e o aviso "Falta cargo/e-mail/endereço". Ao lado fica a ficha editável, os itens com a pessoa e o histórico. Há "+ Nova pessoa" e **"Cadastrar várias (Excel)"** (POST /ativos/usuarios/lote): o CR é achado pelo código e criado se vier com nome. As linhas com erro voltam preenchidas para corrigir.
+- O componente `gridTable` em app.js é compartilhado pelas duas planilhas.
+- Testes: 21 passaram, incluindo `test_stock_grid_and_people_batch`.

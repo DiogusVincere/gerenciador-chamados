@@ -1,134 +1,185 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="max-w-5xl mx-auto space-y-5">
-  <h1 class="text-2xl font-bold text-slate-900">{{ 'Nova pessoa' if compact else 'Pessoas' }}</h1>
+{% set input_cls = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100' %}
+{% macro person_fields(p, new) %}
+  {% set input_cls = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100' %}
+  <div class="grid gap-3 sm:grid-cols-2">
+    <label class="block text-sm font-semibold text-slate-800">Nome completo
+      <input name="name" value="{{ p.get('name', '') }}" required autocomplete="off" class="{{ input_cls }}" />
+    </label>
+    <label class="block text-sm font-semibold text-slate-800">Matrícula
+      {% if new %}<input name="registration" value="{{ p.get('registration', '') }}" required autocomplete="off" class="{{ input_cls }}" />
+      {% else %}<input type="hidden" name="registration" value="{{ p.registration }}" /><span class="mt-1 block rounded-xl bg-slate-50 px-3 py-2.5 text-sm">{{ p.registration }}</span>{% endif %}
+    </label>
+    <label class="block text-sm font-semibold text-slate-800">CR
+      <select name="hierarchy_id" class="{{ input_cls }}" {% if not new %}required{% endif %}>
+        <option value="">{{ 'Escolha, ou crie um novo abaixo' if new else 'Escolha o CR' }}</option>
+        {% for node in hierarchy_nodes %}<option value="{{ node.id }}" {% if p.get('hierarchy_id')|string == node.id|string %}selected{% endif %}>{{ node.full_path }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="block text-sm font-semibold text-slate-800">Cargo
+      <input name="role" value="{{ p.get('role', '') }}" placeholder="Ex.: Gerente de unidade" autocomplete="off" class="{{ input_cls }}" />
+    </label>
+    {% if new %}
+    <details class="sm:col-span-2 text-sm" {% if p.get('cr_code') %}open{% endif %}>
+      <summary class="cursor-pointer font-semibold text-blue-700">O CR não está na lista? Criar um novo</summary>
+      <div class="mt-2 grid gap-3 sm:grid-cols-[8rem_1fr]">
+        <input name="cr_code" value="{{ p.get('cr_code', '') }}" placeholder="Código (0509)" class="{{ input_cls }}" />
+        <input name="cr_name" value="{{ p.get('cr_name', '') }}" placeholder="Nome do CR" class="{{ input_cls }}" />
+      </div>
+    </details>
+    {% endif %}
+    <label class="block text-sm font-semibold text-slate-800 sm:col-span-2">E-mail
+      <input name="email" type="email" value="{{ p.get('email', '') }}" placeholder="nome@empresa.com.br" autocomplete="off" class="{{ input_cls }}" />
+    </label>
+    <label class="block text-sm font-semibold text-slate-800 sm:col-span-2">Endereço para entrega
+      <input name="address" value="{{ p.get('address', '') }}" placeholder="Rua, nº, bairro, cidade - UF, CEP" autocomplete="off" class="{{ input_cls }}" />
+    </label>
+  </div>
+{% endmacro %}
 
-  <div class="grid gap-5 {{ 'lg:grid-cols-2' if not compact }}">
-    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 class="mb-4 font-bold">Cadastrar usuário</h2>
-      <form action="/ativos/usuarios{% if compact %}?rapido=true{% endif %}" method="post" class="space-y-3">
-        <label class="block text-sm font-medium">
-          Nome completo
-          <input name="name" value="{{ submitted.get('name', '') }}" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-medium">
-          Matrícula
-          <input name="registration" value="{{ submitted.get('registration', '') }}" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-medium">
-          CR existente
-          <select name="hierarchy_id" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
-            <option value="">Selecione ou informe um novo abaixo</option>
-            {% for node in hierarchy_nodes %}
-            <option value="{{ node.id }}" {% if submitted.get("hierarchy_id") == node.id %}selected{% endif %}>{{ node.full_path }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <fieldset class="rounded-lg border border-slate-200 p-3">
-          <legend class="px-1 text-sm font-medium">Ou cadastre um novo CR</legend>
-          <div class="grid gap-3 sm:grid-cols-[minmax(0,7rem)_1fr]">
-            <label class="block text-sm font-medium">
-              Código do CR
-              <input name="cr_code" value="{{ submitted.get('cr_code', '') }}" placeholder="0509" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-            </label>
-            <label class="block text-sm font-medium">
-              Nome do CR
-              <input name="cr_name" value="{{ submitted.get('cr_name', '') }}" placeholder="CEPACOL ARLEGICA" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-            </label>
-          </div>
-        </fieldset>
-        <label class="block text-sm font-semibold">Cargo <span class="font-normal text-slate-400">(opcional)</span>
-          <input name="role" value="{{ submitted.get('role', '') }}" placeholder="Ex.: Gerente de unidade" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-semibold">E-mail <span class="font-normal text-slate-400">(opcional)</span>
-          <input name="email" type="email" value="{{ submitted.get('email', '') }}" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-semibold">Endereço para entrega <span class="font-normal text-slate-400">(opcional)</span>
-          <textarea name="address" rows="2" placeholder="Rua, número, bairro, cidade - UF, CEP" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">{{ submitted.get('address', '') }}</textarea>
-        </label>
-        <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Cadastrar pessoa</button>
+{% if compact %}
+{# Janela rápida aberta de dentro do chamado #}
+<div class="mx-auto max-w-2xl space-y-4">
+  <h1 class="text-xl font-bold text-slate-900">Nova pessoa</h1>
+  <form action="/ativos/usuarios?rapido=true" method="post" class="space-y-4">
+    {{ person_fields(submitted, true) }}
+    <button type="submit" class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700">Cadastrar pessoa</button>
+  </form>
+</div>
+{% else %}
+<div class="mx-auto max-w-6xl space-y-5" x-data="{ panel: '{{ 'lote' if show_batch else ('nova' if submitted else '') }}' }">
+  <header class="flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900">Pessoas</h1>
+      <p class="text-sm text-slate-500">{{ users|length }} cadastrada(s){% set incomplete = users | selectattr('email', 'equalto', '') | list %}{% if incomplete %} · {{ incomplete|length }} sem e-mail{% endif %}</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" @click="panel = panel === 'lote' ? '' : 'lote'" class="rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cadastrar várias (Excel)</button>
+      <button type="button" @click="panel = panel === 'nova' ? '' : 'nova'" class="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">+ Nova pessoa</button>
+    </div>
+  </header>
+
+  {# ---------- Nova pessoa ---------- #}
+  <section x-show="panel === 'nova'" x-cloak class="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-6">
+    <h2 class="mb-4 font-bold text-slate-900">Nova pessoa</h2>
+    <form action="/ativos/usuarios" method="post" class="space-y-4">
+      {{ person_fields(submitted, true) }}
+      <div class="flex justify-end gap-3">
+        <button type="button" @click="panel = ''" class="text-sm font-semibold text-slate-500">Cancelar</button>
+        <button type="submit" class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700">Cadastrar pessoa</button>
+      </div>
+    </form>
+  </section>
+
+  {# ---------- Várias pessoas (colar do Excel) ---------- #}
+  {% set batch_cols = [('name', 'Nome completo'), ('registration', 'Matrícula'), ('cr_code', 'Código do CR'), ('cr_name', 'Nome do CR (se novo)'), ('role', 'Cargo'), ('email', 'E-mail'), ('address', 'Endereço')] %}
+  <section x-show="panel === 'lote'" x-cloak class="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-6">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 class="font-bold text-slate-900">Cadastrar várias pessoas</h2>
+      <p class="text-xs text-slate-500">Copie as colunas do Excel <strong>nesta ordem</strong> e cole na primeira célula. O CR é achado pelo código.</p>
+    </div>
+    <form action="/ativos/usuarios/lote" method="post"
+          x-data="gridTable({{ {'columns': batch_cols | map('first') | list, 'rows': batch_rows, 'key': 'registration'} | tojson | forceescape }})">
+      <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+        <table class="w-full min-w-[900px] text-sm">
+          <thead class="bg-slate-50 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
+            <tr><th class="w-10 px-3 py-2">#</th>{% for key, label in batch_cols %}<th class="px-3 py-2">{{ label }}</th>{% endfor %}<th class="w-8"></th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <template x-for="(row, r) in rows" :key="r">
+              <tr>
+                <td class="px-3 py-1.5 text-xs text-slate-400" x-text="r + 1"></td>
+                {% for key, label in batch_cols %}
+                <td class="px-1 py-1">
+                  <input name="row__{{ key }}" x-model="row['{{ key }}']" autocomplete="off"
+                         @paste="paste($event, r, {{ loop.index0 }})" @keydown.enter.prevent="next(r, {{ loop.index0 }})"
+                         :class="isDuplicate('{{ key }}', row['{{ key }}']) ? 'border-rose-400 bg-rose-50' : 'border-slate-200'"
+                         class="block w-full rounded-lg border px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none" />
+                </td>
+                {% endfor %}
+                <td class="px-1 text-center"><button type="button" @click="remove(r)" class="text-slate-300 hover:text-rose-600">✕</button></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      {% if batch_rows %}
+      <ul class="mt-2 space-y-0.5 text-sm text-rose-700">{% for row in batch_rows %}<li>{{ row.error }}</li>{% endfor %}</ul>
+      {% endif %}
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <button type="button" @click="add()" class="text-sm font-semibold text-blue-700">+ Adicionar linha</button>
+        <button :disabled="!filled || duplicates" class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                x-text="'Cadastrar ' + filled + ' pessoa(s)'">Cadastrar</button>
+      </div>
+    </form>
+  </section>
+
+  <div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    {# ---------- Lista ---------- #}
+    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <form method="get" action="/ativos/usuarios" class="border-b border-slate-100 p-3">
+        <input type="search" name="q" value="{{ q }}" aria-label="Buscar pessoa" placeholder="🔎 Nome, matrícula, CR, cargo ou e-mail… (Enter)"
+               class="block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
       </form>
+      <ul class="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
+        {% for person in shown_users %}
+        {% set gaps = [] %}
+        {% for key, label in [('role', 'cargo'), ('email', 'e-mail'), ('address', 'endereço')] %}{% if not person[key] %}{% set _ = gaps.append(label) %}{% endif %}{% endfor %}
+        <li>
+          <a href="/ativos/usuarios?matricula={{ person.registration | urlencode }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}"
+             class="block px-4 py-3 hover:bg-slate-50 {{ 'bg-blue-50/70' if user and user.registration == person.registration }}">
+            <span class="flex items-baseline justify-between gap-2">
+              <span class="truncate font-semibold text-slate-900">{{ person.name }}</span>
+              <span class="shrink-0 font-mono text-xs text-slate-400">{{ person.registration }}</span>
+            </span>
+            <span class="block truncate text-xs text-slate-500">{{ person.role or 'Sem cargo' }}{% if person.cr_code or person.cr_name %} · CR {{ [person.cr_code, person.cr_name] | select | join(' - ') }}{% endif %}</span>
+            {% if gaps %}<span class="mt-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Falta {{ gaps | join(', ') }}</span>{% endif %}
+          </a>
+        </li>
+        {% else %}
+        <li class="px-4 py-10 text-center text-sm text-slate-500">{{ 'Ninguém encontrado.' if q else 'Nenhuma pessoa cadastrada ainda.' }}</li>
+        {% endfor %}
+      </ul>
     </section>
 
-    {% if not compact %}
-    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 class="mb-4 font-bold">Consultar vínculos</h2>
-      {% if users %}
-        <form action="/ativos/usuarios" method="get" class="space-y-3">
-          <label class="block text-sm font-medium">
-            Usuário
-            <select name="matricula" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
-              <option value="">Selecione pelo nome ou matrícula</option>
-              {% for person in users %}
-              <option value="{{ person.registration }}" {% if user and person.registration == user.registration %}selected{% endif %}>{{ person.holder }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="submit" class="rounded-lg border border-blue-200 px-4 py-2 text-sm font-bold text-blue-700">Ver vínculos</button>
-        </form>
+    {# ---------- Ficha da pessoa ---------- #}
+    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 lg:sticky lg:top-20">
+      {% if user %}
+      <h2 class="text-lg font-bold text-slate-900">{{ user.name }}</h2>
+      <p class="text-sm text-slate-500">Matrícula {{ user.registration }}</p>
+      <form method="post" action="/ativos/usuarios/editar" class="mt-4 space-y-4">
+        {{ person_fields(user, false) }}
+        <div class="flex justify-end"><button type="submit" class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-700">Salvar</button></div>
+      </form>
+      <h3 class="mt-6 border-t border-slate-100 pt-4 text-xs font-bold uppercase tracking-wide text-slate-500">Itens com esta pessoa ({{ links.assets|length }})</h3>
+      <ul class="mt-2 space-y-1 text-sm">
+        {% for asset in links.assets %}
+        <li><a href="/ativos/{{ asset.id }}" class="font-semibold text-blue-700">{{ asset.display_name }}</a> <span class="text-slate-500">· {{ asset.type_name }} · {{ asset.tag_code }}</span></li>
+        {% else %}
+        <li class="text-slate-500">Nenhum item com ela no momento.</li>
+        {% endfor %}
+      </ul>
+      <details class="mt-4 text-sm">
+        <summary class="cursor-pointer text-xs font-bold uppercase tracking-wide text-slate-500">Histórico ({{ links.movements|length }})</summary>
+        <ul class="mt-2 divide-y divide-slate-100">
+          {% for item in links.movements %}
+          <li class="py-2">
+            <span class="text-xs text-slate-400">{{ item.created_at }}</span><br>
+            {{ 'Vínculo encerrado' if item.from_holder in ([user.holder] + user.previous_holders) and item.to_holder not in ([user.holder] + user.previous_holders) else item.movement_type }} ·
+            <a href="/ativos/{{ item.id }}" class="text-blue-700">{{ item.display_name }} ({{ item.tag_code }})</a>
+            {% if item.ticket_id %} · <a href="/chamados/{{ item.ticket_id }}" class="text-blue-700">Chamado {{ item.external_ref }}</a>{% endif %}
+          </li>
+          {% else %}
+          <li class="py-2 text-slate-500">Nenhuma movimentação.</li>
+          {% endfor %}
+        </ul>
+      </details>
       {% else %}
-        <p class="text-sm text-slate-600">Cadastre o primeiro usuário para consultar seus vínculos.</p>
+      <p class="py-10 text-center text-sm text-slate-500">Escolha uma pessoa na lista para ver e editar os dados, os itens com ela e o histórico.</p>
       {% endif %}
     </section>
-    {% endif %}
   </div>
-
-  {% if user %}
-  <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-    <div>
-      <h2 class="text-lg font-bold">{{ user.holder }}</h2>
-      <p class="text-sm text-slate-600">CR {{ (user.cr_code ~ ' - ' if user.cr_code else '') ~ user.cr_name if user.cr_name else 'indisponível' }}</p>
-    </div>
-    <details class="rounded-lg border border-slate-200 p-3">
-      <summary class="cursor-pointer text-sm font-semibold text-blue-700">Editar usuário</summary>
-      <form method="post" action="/ativos/usuarios/editar" class="mt-3 space-y-3">
-        <input type="hidden" name="registration" value="{{ user.registration }}" />
-        <label class="block text-sm font-medium">
-          Nome completo
-          <input name="name" required value="{{ user.name }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-medium">
-          CR
-          <select name="hierarchy_id" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
-            <option value="">Selecione o CR</option>
-            {% for node in hierarchy_nodes %}
-            <option value="{{ node.id }}" {% if node.id == user.hierarchy_id %}selected{% endif %}>{{ node.full_path }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <label class="block text-sm font-semibold">Cargo
-          <input name="role" value="{{ user.role }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-semibold">E-mail
-          <input name="email" type="email" value="{{ user.email }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </label>
-        <label class="block text-sm font-semibold">Endereço para entrega
-          <textarea name="address" rows="2" placeholder="Rua, número, bairro, cidade - UF, CEP" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">{{ user.address }}</textarea>
-        </label>
-        <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Salvar alterações</button>
-      </form>
-    </details>
-    <h3 class="font-bold">Itens com esta pessoa ({{ links.assets|length }})</h3>
-    <ul class="divide-y divide-slate-200">
-      {% for asset in links.assets %}
-      <li class="py-2 text-sm"><a href="/ativos/{{ asset.id }}" class="font-semibold text-blue-700">{{ asset.display_name }}</a> · {{ asset.type_name }} · {{ asset.tag_code }}</li>
-      {% else %}
-      <li class="py-2 text-sm text-slate-600">Nenhum ativo vinculado no momento.</li>
-      {% endfor %}
-    </ul>
-    <h3 class="font-bold">Histórico</h3>
-    <ul class="divide-y divide-slate-200">
-      {% for item in links.movements %}
-      <li class="py-2 text-sm">
-        {{ item.created_at }} · {{ 'Vínculo encerrado' if item.from_holder in ([user.holder] + user.previous_holders) and item.to_holder not in ([user.holder] + user.previous_holders) else item.movement_type }} ·
-        <a href="/ativos/{{ item.id }}" class="text-blue-700">{{ item.display_name }} ({{ item.tag_code }})</a>
-        {% if item.ticket_id %} · <a href="/chamados/{{ item.ticket_id }}" class="text-blue-700">Chamado {{ item.external_ref }}</a>{% endif %}
-      </li>
-      {% else %}
-      <li class="py-2 text-sm text-slate-600">Nenhuma movimentação registrada.</li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
 </div>
+{% endif %}
 {% endblock %}
