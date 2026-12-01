@@ -529,39 +529,3 @@ def reorder_hierarchy_nodes(ordered_ids: List[int]) -> None:
                 "UPDATE hierarchy_nodes SET sort_order = ? WHERE id = ?",
                 (idx, int(nid)),
             )
-
-
-# =====================================================================
-# 4. RESUMO DO PAINEL INICIAL (Dashboard Counters)
-# =====================================================================
-def get_dashboard_summary() -> Dict[str, Any]:
-    dirs = ensure_data_directories()
-    with db_session() as conn:
-        types_count = conn.execute("SELECT COUNT(*) AS c FROM entity_types").fetchone()["c"]
-        assets_count = conn.execute("SELECT COUNT(*) AS c FROM assets").fetchone()["c"]
-        hierarchy_count = conn.execute("SELECT COUNT(*) AS c FROM hierarchy_nodes").fetchone()["c"]
-        templates_count = conn.execute("SELECT COUNT(*) AS c FROM ticket_templates").fetchone()["c"]
-        open_tickets = conn.execute(
-            "SELECT COUNT(*) AS c FROM tickets WHERE status = 'em_andamento'"
-        ).fetchone()["c"]
-
-        recent_tickets = conn.execute(
-            """
-            SELECT id, external_ref, title, template_name_snapshot, requester_name, technician, status, current_phase_index, updated_at
-            FROM tickets
-            ORDER BY updated_at DESC
-            LIMIT 5
-            """
-        ).fetchall()
-
-    return {
-        "types_count": types_count,
-        "assets_count": assets_count,
-        "hierarchy_count": hierarchy_count,
-        "templates_count": templates_count,
-        "open_tickets": open_tickets,
-        "recent_tickets": [dict(r) for r in recent_tickets],
-        "entity_types": list_entity_types(),
-        "data_dir": str(dirs["data_dir"]),
-        "db_path": str(dirs["db_path"]),
-    }

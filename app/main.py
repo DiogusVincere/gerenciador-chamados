@@ -7,7 +7,7 @@ from ipaddress import ip_address
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -84,25 +84,8 @@ app.include_router(chamados_router)
 app.include_router(armazenamento_router)
 
 
-@app.get("/", response_class=HTMLResponse)
-def dashboard_home(request: Request):
-    settings = config_service.get_all_settings()
-    summary = config_service.get_dashboard_summary()
-
-    current_tech = request.cookies.get("current_technician")
-    if not current_tech or current_tech not in settings["team_members"]:
-        current_tech = settings["team_members"][0] if settings["team_members"] else "Paulo"
-
-    return templates.TemplateResponse(
-        request,
-        "dashboard.html",
-        {
-            "request": request,
-            "settings": settings,
-            "current_technician": current_tech,
-            "summary": summary,
-            "active_nav": "dashboard",
-            "msg": request.query_params.get("msg", ""),
-            "err": request.query_params.get("err", ""),
-        },
-    )
+@app.get("/")
+def pagina_inicial(request: Request):
+    """A tela inicial é a lista de chamados: é onde o técnico trabalha no dia a dia."""
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(url=f"/chamados{query}", status_code=303)

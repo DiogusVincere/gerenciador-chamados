@@ -15,7 +15,7 @@
   <!-- Alpine.js (Local com fallback CDN) -->
   <script defer src="/static/vendor/alpine.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/alpinejs@3.14.0/dist/cdn.min.js'"></script>
 
-  <link rel="stylesheet" href="/static/css/custom.css" />
+  <link rel="stylesheet" href="/static/css/custom.css?v=6" />
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col antialiased" x-data="{ mobileMenuOpen: false }">
   <a href="#conteudo-principal" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-white focus:text-slate-900">Ir para o conteúdo</a>
@@ -38,39 +38,19 @@
               <span class="font-bold text-base sm:text-lg tracking-tight block leading-tight truncate">
                 {{ settings.system_title if settings else 'Suporte TI — Telefonia & Internet' }}
               </span>
-              <span class="text-[11px] text-slate-400 hidden sm:block">Guia de Chamados & Controle Modular de Ativos</span>
             </div>
           </a>
         </div>
 
         <!-- Menu Desktop Unificado e Intuitivo -->
         <nav class="app-desktop-nav items-center gap-1">
-          <a href="/"
-             class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'dashboard' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
-            Início
-          </a>
-          <a href="/chamados"
-             class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'chamados' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
-            Chamados
-          </a>
-          <a href="/ativos"
-             class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
-            Ativos
-          </a>
+          <a href="/chamados" class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav in ('chamados', 'modelos') else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">Chamados</a>
+          <a href="/ativos" class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">Estoque</a>
+          <a href="/ativos/usuarios" class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if request.url.path == '/ativos/usuarios' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">Pessoas</a>
         </nav>
-
-        <a href="/ativos/usuarios" {% if request.url.path == '/ativos/usuarios' %}aria-current="page"{% endif %}
-           class="shrink-0 rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-3 sm:text-sm xl:-ml-2 {{ 'bg-blue-600 text-white' if request.url.path == '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-800 hover:text-white' }}">
-          Usuários
-        </a>
 
         <!-- Botão Rápido + Seletor de Técnico da Equipe + Botão Menu Mobile -->
         <div class="app-header-actions flex items-center gap-2">
-          <a href="/chamados/novo"
-             class="app-new-ticket hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition">
-            <span>+ Abrir Chamado</span>
-          </a>
-
           <form action="/configuracao/tecnico-atual" method="post" class="app-technician flex items-center bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1">
             <input type="hidden" name="redirect_to" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
             <span class="text-[11px] text-slate-400 mr-1.5 hidden sm:inline">Técnico:</span>
@@ -87,7 +67,7 @@
           <!-- Botão Mobile -->
           <button @click="mobileMenuOpen = !mobileMenuOpen"
                   class="app-menu-button p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 focus:outline-none"
-                  aria-label="Abrir menu">
+                  aria-label="Abrir menu" title="Menu e ajustes">
             <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path x-show="!mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               <path x-show="mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -99,13 +79,14 @@
     </div>
 
     <!-- Menu Mobile -->
-    <div x-show="mobileMenuOpen" x-transition class="app-mobile-menu 2xl:hidden bg-slate-800 border-t border-slate-700 px-4 pt-2 pb-4 space-y-1 max-h-[70vh] overflow-y-auto">
-      <a href="/" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'dashboard' else 'text-slate-200 hover:bg-slate-700' }}">Painel Inicial</a>
-      <a href="/chamados" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'chamados' else 'text-slate-200 hover:bg-slate-700' }}">Chamados (Guia Passo a Passo)</a>
-      <a href="/ativos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-700' }}">Controle de Ativos</a>
-      <a href="/modelos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'modelos' else 'text-slate-200 hover:bg-slate-700' }}">Construtor de Layouts de Chamado</a>
-      <a href="/configuracao" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'configuracao' else 'text-slate-200 hover:bg-slate-700' }}">Tipos, Campos & Hierarquias</a>
-      <a href="/armazenamento" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'armazenamento' else 'text-slate-200 hover:bg-slate-700' }}">Backup, Exportação & Rede</a>
+    <div x-show="mobileMenuOpen" x-transition class="app-mobile-menu bg-slate-800 border-t border-slate-700 px-4 pt-2 pb-4 space-y-1 max-h-[70vh] overflow-y-auto">
+      <a href="/chamados" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'chamados' else 'text-slate-200 hover:bg-slate-700' }}">Chamados</a>
+      <a href="/ativos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-700' }}">Estoque</a>
+      <a href="/ativos/usuarios" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if request.url.path == '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-700' }}">Pessoas</a>
+      <p class="px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Ajustes</p>
+      <a href="/modelos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'modelos' else 'text-slate-200 hover:bg-slate-700' }}">Roteiros de chamado</a>
+      <a href="/configuracao" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'configuracao' else 'text-slate-200 hover:bg-slate-700' }}">Tipos de item e CRs</a>
+      <a href="/armazenamento" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'armazenamento' else 'text-slate-200 hover:bg-slate-700' }}">Backup e exportação</a>
     </div>
   </header>
   {% endif %}
@@ -140,14 +121,7 @@
   <!-- Container Flutuante de Toasts (Avisos rápidos de Arrastar e Soltar) -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
-  {% if not compact %}
-  <!-- Rodapé -->
-  <footer class="bg-white border-t border-slate-200 py-3 px-4 text-center text-xs text-slate-500">
-    Sistema Local SQLite (Modo WAL) &bull; Técnico ativo: <strong class="text-slate-700">{{ current_technician }}</strong> &bull;
-    <a href="/configuracao?tab=geral" class="text-blue-600 hover:underline">Configurar Equipe / Pasta de Dados</a>
-  </footer>
-  {% endif %}
 
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/app.js?v=6"></script>
 </body>
 </html>

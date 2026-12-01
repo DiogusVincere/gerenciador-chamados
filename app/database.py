@@ -191,6 +191,7 @@ def init_db() -> None:
         _seed_initial_data(conn)
         _install_delivery_models(conn)
         _install_item_delivery_model(conn)
+        _install_kit_shipping_model(conn)
 
 
 def _seed_initial_data(conn: sqlite3.Connection) -> None:
@@ -838,3 +839,130 @@ def _install_item_delivery_model(conn: sqlite3.Connection) -> None:
         """, ("Entrega de aparelho ou chip", "Escolha os itens e quem recebe cada um.",
               json.dumps(structure, ensure_ascii=False), ts, ts))
     conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (marker, now_iso()))
+
+
+def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
+    """Roteiro real da equipe: entrega de aparelho + chip com envio pelos Correios.
+    Cada etapa é também a situação do chamado: Coletando informações > Preparando ativos >
+    Preparando envio > Enviado. Só termina quando o kit chega na pessoa."""
+    marker = "kit_shipping_model_v1"
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (marker,)).fetchone():
+        return
+    ts = now_iso()
+    phone_type, sim_type = "celular-corporativo", "chip-sim-linha"
+
+    # Nº do aparelho (numeração interna, ex.: 93) no cadastro de celulares
+    row = conn.execute("SELECT fields_schema FROM entity_types WHERE slug = ?", (phone_type,)).fetchone()
+    if row:
+        fields = json.loads(row["fields_schema"] or "[]")
+        if not any(field["key"] == "numero_aparelho" for field in fields):
+            fields.insert(0, {
+                "key": "numero_aparelho", "label": "Nº do aparelho", "field_type": "text", "required": False,
+                "show_in_table": True, "placeholder": "Ex.: 93", "options": [], "sort_order": 0,
+            })
+            conn.execute("UPDATE entity_types SET fields_schema = ?, updated_at = ? WHERE slug = ?",
+                         (json.dumps(fields, ensure_ascii=False), ts, phone_type))
+
+    existing = {r["slug"] for r in conn.execute("SELECT slug FROM entity_types")}
+    if {phone_type, sim_type} <= existing:
+        def task(key, label, tip=""):
+            return {"id": key, "label": label, "required": True, "tip": tip}
+
+        structure = {
+            "expected_asset_roles": ["Principal"],
+            "required_asset_types": [phone_type, sim_type],
+            "allowed_asset_types": [phone_type, sim_type],
+            "require_item_recipients": True,
+            "phases": [
+                {
+                    "id": "coletando_informacoes",
+                    "title": "Coletando informações",
+                    "description": "Confira a aprovação e os dados de quem vai receber o kit.",
+                    "help_text": ("Só siga com a S.C.I anexada no chamado, assinada e aprovada pela diretoria da "
+                                  "regional da localidade da pessoa ou pelo Júnior Feltrin. Vale aprovação por e-mail."),
+                    "tasks": [
+                        task("sci_anexada", "S.C.I anexada no chamado e assinada"),
+                        task("aprovacao_conferida", "Aprovação conferida",
+                             "Diretoria da regional da pessoa ou Júnior Feltrin. Pode ser por e-mail."),
+                        task("dados_confirmados", "Dados confirmados com o solicitante",
+                             "Nome completo, e-mail, CR, matrícula e endereço para entrega."),
+                    ],
+                    "fields": [
+                        {"key": "aprovado_por", "label": "Quem aprovou", "field_type": "select", "required": True,
+                         "options": ["Diretoria da regional", "Júnior Feltrin"]},
+                        {"key": "forma_aprovacao", "label": "Como foi aprovado", "field_type": "select", "required": True,
+                         "options": ["S.C.I assinada", "E-mail"]},
+                        {"key": "responsavel_kit", "label": "Responsável pelo kit (quem recebe)",
+                         "field_type": "person", "required": True},
+                    ],
+                    "rules": [],
+                },
+                {
+                    "id": "preparando_ativos",
+                    "title": "Preparando ativos",
+                    "description": "Separe o aparelho, a linha e um chip virgem e deixe tudo configurado.",
+                    "help_text": ("Em Aparelhos e chips: adicione o aparelho pelo Nº ou pelo IMEI, escolha o chip "
+                                  "virgem pelo ICCID e, dentro do chip, a linha."),
+                    "requires_items": True,
+                    "tasks": [
+                        task("escolher_aparelho", "Escolher o aparelho", "Procure pelo Nº do aparelho (ex.: 93) ou pelo IMEI."),
+                        task("escolher_linha_chip", "Escolher a linha e um chip virgem"),
+                        task("vincular_operadora", "Vincular a linha ao ICCID no sistema da operadora",
+                             "O passo a passo desse sistema será adicionado aqui."),
+                        task("configurar_aparelho", "Configurar o aparelho conforme o passo a passo",
+                             "O passo a passo de configuração será adicionado aqui."),
+                        task("chip_no_aparelho", "Colocar o chip com a linha no aparelho"),
+                    ],
+                    "fields": [
+                        {"key": "senha_aparelho", "label": "Senha do aparelho", "field_type": "text", "required": True,
+                         "placeholder": "Vai na etiqueta da caixa"},
+                    ],
+                    "rules": [],
+                },
+                {
+                    "id": "preparando_envio",
+                    "title": "Preparando envio",
+                    "description": "Etiquete, registre no SGTC, empacote e poste.",
+                    "help_text": "O envelope do chip vai junto no kit, mesmo com o chip já dentro do aparelho.",
+                    "show_labels": True,
+                    "tasks": [
+                        task("etiqueta_envelope", "Etiquetar o envelope do chip (linha e CR)"),
+                        task("etiqueta_caixa", "Etiquetar a caixa com a senha do aparelho"),
+                        task("etiqueta_kit", "Etiqueta do kit: responsável, linha, CR e nº do chamado"),
+                        task("vincular_sgtc", "Vincular tudo no SGTC"),
+                        task("empacotar", "Empacotar devidamente"),
+                        task("nota_transferencia", "Fazer a nota de transferência"),
+                        task("postar_pac", "Postar nos Correios via PAC"),
+                    ],
+                    "fields": [
+                        {"key": "nota_transferencia", "label": "Nº da nota de transferência", "field_type": "text",
+                         "required": True},
+                        {"key": "codigo_rastreio", "label": "Código de rastreio", "field_type": "text",
+                         "required": True, "placeholder": "Ex.: AB123456789BR"},
+                    ],
+                    "rules": [],
+                },
+                {
+                    "id": "enviado",
+                    "title": "Enviado",
+                    "description": "Acompanhe o rastreio. O chamado só termina quando o kit chega na pessoa.",
+                    "tasks": [task("kit_recebido", "Kit recebido pelo responsável",
+                                   "Confira no rastreio ou com a pessoa.")],
+                    "fields": [{"key": "data_recebimento", "label": "Data em que chegou", "field_type": "date",
+                                "required": False}],
+                    "rules": [{
+                        "id": "entrega_kit_envio", "trigger": "on_phase_complete", "target_asset_role": "ALL",
+                        "action_type": "update_asset", "set_status": "em_uso", "movement_type": "Entrega",
+                        "movement_note": "Kit recebido pelo responsável (envio pelos Correios).",
+                    }],
+                },
+            ],
+        }
+        conn.execute("""
+            INSERT INTO ticket_templates
+            (slug, name, category, description, icon, structure_json, is_active, sort_order, created_at, updated_at)
+            VALUES ('kit-aparelho-chip-envio', ?, 'Telefonia & Internet', ?, 'smartphone', ?, 1, -10, ?, ?)
+            ON CONFLICT(slug) DO NOTHING
+        """, ("Entrega de aparelho + chip", "Da S.C.I aprovada até o kit chegar na pessoa, com envio pelos Correios.",
+              json.dumps(structure, ensure_ascii=False), ts, ts))
+    conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (marker, ts))

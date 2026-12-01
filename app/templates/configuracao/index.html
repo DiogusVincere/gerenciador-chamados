@@ -7,9 +7,9 @@
   <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
       <div>
-        <h1 class="text-xl font-bold text-slate-900">Motor Modular de Configurações (Sem Código)</h1>
+        <h1 class="text-xl font-bold text-slate-900">Tipos de item e CRs</h1>
         <p class="text-xs sm:text-sm text-slate-500">
-          Crie ou edite tipos de ativo, campos personalizados, status, árvores de hierarquia e técnicos da equipe. Arraste pelo ícone <strong class="text-slate-700">&#9776;</strong> para mudar a ordem.
+          Que tipos de item existem (celular, chip…), que dados cada um tem, os CRs e a equipe.
         </p>
       </div>
 
@@ -43,7 +43,7 @@
       <!-- Lista de Tipos de Ativo Reordenável -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
-          <h2 class="text-base font-bold text-slate-900">Tipos de Ativo</h2>
+          <h2 class="text-base font-bold text-slate-900">Tipos de item</h2>
           <span class="text-[11px] text-slate-400">Arraste &#9776; p/ ordenar</span>
         </div>
 
@@ -71,10 +71,10 @@
 
       <!-- Formulário: Criar Novo Tipo de Ativo -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
-        <h3 class="text-sm font-bold text-slate-900 mb-3">+ Criar Novo Tipo de Ativo</h3>
+        <h3 class="text-sm font-bold text-slate-900 mb-3">+ Novo tipo de item</h3>
         <form action="/configuracao/tipos/novo" method="post" class="space-y-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do Tipo de Ativo *</label>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Nome do tipo *</label>
             <input type="text" name="name" required placeholder="Ex: Rádio Comunicador, Antena Starlink, Notebook..."
                    class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
           </div>
@@ -112,7 +112,7 @@
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <div class="flex items-center gap-2">
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Tipo de Ativo Selecionado</span>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Tipo escolhido</span>
               </div>
               <h2 class="text-xl font-bold text-slate-900 mt-1">{{ selected_type.name }}</h2>
               <p class="text-xs text-slate-500">{{ selected_type.description or 'Sem descrição definida.' }}</p>
@@ -435,7 +435,7 @@
 
       <!-- Seletor de Árvores Existentes -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
-        <h2 class="text-base font-bold text-slate-900 mb-2">Árvores de Hierarquia</h2>
+        <h2 class="text-base font-bold text-slate-900 mb-2">CRs e locais</h2>
         <p class="text-xs text-slate-500 mb-3">
           Você pode ter várias árvores (ex: <strong>Localização / Setor</strong>, <strong>Operadoras & Contratos</strong>, <strong>Centro de Custo</strong>).
         </p>
@@ -601,7 +601,7 @@
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Quantidade de Ativos por Página (Paginação)</label>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Itens por página no estoque</label>
           <input type="number" name="items_per_page" value="{{ settings.items_per_page }}" min="10" max="200"
                  class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
         </div>

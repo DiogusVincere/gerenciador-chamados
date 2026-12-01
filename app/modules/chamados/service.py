@@ -35,6 +35,8 @@ def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, An
                 "title": ph["title"],
                 "description": ph.get("description", ""),
                 "help_text": ph.get("help_text", ""),
+                "requires_items": bool(ph.get("requires_items")),
+                "show_labels": bool(ph.get("show_labels")),
                 "status": "em_andamento" if idx == 0 else "pendente",
                 "completed_at": "",
                 "completed_by": "",
@@ -64,6 +66,17 @@ def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, An
     }
 
 
+def kit_recipient(state) -> str:
+    """Matrícula escolhida num campo do tipo "pessoa": quem recebe todos os itens do kit."""
+    for phase in state.get("phases", []):
+        for field in phase.get("fields", []):
+            if field.get("field_type") == "person":
+                value = str(phase.get("field_values", {}).get(field["key"]) or "").strip()
+                if value:
+                    return value
+    return ""
+
+
 def accepted_asset_types(structure):
     return structure.get("allowed_asset_types") or structure.get("required_asset_types", [])
 
@@ -87,6 +100,108 @@ def _set_item_recipient(conn, state, asset_id: int, registration: str):
     return recipient
 
 
+# ---------------------------------------------------------------------
+# Chip dentro do aparelho: aparelho -> chip (ICCID) -> linha
+# state["item_chip_device"] = {"<id do chip>": <id do aparelho>}
+# ---------------------------------------------------------------------
+def _is_chip(conn, asset_id: int) -> bool:
+    row = conn.execute("""
+        SELECT et.fields_schema FROM assets a JOIN entity_types et ON et.id = a.type_id WHERE a.id = ?
+    """, (asset_id,)).fetchone()
+    return bool(row) and any(field["key"] == "iccid" for field in json.loads(row["fields_schema"] or "[]"))
+
+
+def _chips_of(state, device_id: int) -> List[int]:
+    return [int(chip) for chip, device in state.get("item_chip_device", {}).items() if int(device) == int(device_id)]
+
+
+def _sync_chip_recipients(conn, state, device_id: int) -> None:
+    """O chip vai para a mesma pessoa que recebe o aparelho onde ele está."""
+    registration = state.get("item_recipients", {}).get(str(device_id), "")
+    for chip_id in _chips_of(state, device_id):
+        _set_item_recipient(conn, state, chip_id, registration)
+
+
+def pair_chip_with_device(ticket_id: int, device_id: int, chip_id: int, technician: str) -> None:
+    """Coloca o chip (ICCID) dentro do aparelho. chip_id = 0 tira o chip do aparelho."""
+    if chip_id:
+        with db_session() as conn:
+            linked = conn.execute("SELECT 1 FROM ticket_assets WHERE ticket_id = ? AND asset_id = ?",
+                                  (ticket_id, chip_id)).fetchone()
+        if not linked:
+            link_asset_to_ticket(ticket_id, chip_id, "Chip", technician)
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        ticket = conn.execute("SELECT status, state_json FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+        if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
+            raise ValueError("O atendimento está encerrado.")
+        ids = {row["asset_id"] for row in conn.execute("SELECT asset_id FROM ticket_assets WHERE ticket_id = ?", (ticket_id,))}
+        if device_id not in ids or _is_chip(conn, device_id):
+            raise ValueError("Escolha um aparelho deste chamado.")
+        state = json.loads(ticket["state_json"])
+        pairs = state.setdefault("item_chip_device", {})
+        if conn.execute("SELECT 1 FROM asset_movements WHERE ticket_id = ? AND asset_id IN (?, ?) AND movement_type = 'Entrega'",
+                        (ticket_id, chip_id, device_id)).fetchone():
+            raise ValueError("Este item já foi entregue.")
+        for other in _chips_of(state, device_id):
+            pairs.pop(str(other), None)
+        if chip_id:
+            if chip_id not in ids or not _is_chip(conn, chip_id):
+                raise ValueError("Escolha um chip.")
+            pairs[str(chip_id)] = device_id
+            _sync_chip_recipients(conn, state, device_id)
+            tags = {row["id"]: row["tag_code"] for row in conn.execute(
+                "SELECT id, tag_code FROM assets WHERE id IN (?, ?)", (chip_id, device_id))}
+            message = f"Chip {tags.get(chip_id)} colocado no aparelho {tags.get(device_id)}."
+        else:
+            message = "Chip retirado do aparelho."
+        conn.execute("UPDATE tickets SET state_json = ?, updated_at = ? WHERE id = ?",
+                     (json.dumps(state, ensure_ascii=False), now_iso(), ticket_id))
+        _append_timeline_in_conn(conn, ticket_id, technician, message)
+
+
+def _bind_delivered_chips(conn, ticket_id: int, state) -> List[str]:
+    """Na entrega, grava a linha no chip e liga chip e aparelho no cadastro do estoque."""
+    logs = []
+    bound = set(state.setdefault("bound_chips", []))
+    delivered = {row["asset_id"] for row in conn.execute(
+        "SELECT asset_id FROM asset_movements WHERE ticket_id = ? AND movement_type = 'Entrega'", (ticket_id,))}
+    chips = [int(a["asset_id"]) for a in conn.execute("SELECT asset_id FROM ticket_assets WHERE ticket_id = ?", (ticket_id,))
+             if _is_chip(conn, a["asset_id"])]
+    for chip_id in chips:
+        if chip_id in bound or chip_id not in delivered:
+            continue
+        line = state.get("item_lines", {}).get(str(chip_id), "")
+        device_id = state.get("item_chip_device", {}).get(str(chip_id))
+        chip = conn.execute("SELECT tag_code, custom_data FROM assets WHERE id = ?", (chip_id,)).fetchone()
+        data = json.loads(chip["custom_data"] or "{}")
+        if line:
+            data["numero_linha"] = line
+        device = None
+        if device_id:
+            device = conn.execute("""
+                SELECT a.tag_code, a.custom_data, et.fields_schema FROM assets a JOIN entity_types et ON et.id = a.type_id
+                WHERE a.id = ?
+            """, (device_id,)).fetchone()
+            data["aparelho_vinculado"] = device["tag_code"]
+        conn.execute("UPDATE assets SET custom_data = ?, updated_at = ? WHERE id = ?",
+                     (json.dumps(data, ensure_ascii=False), now_iso(), chip_id))
+        if device and line and any(f["key"] == "linha_vinculada" for f in json.loads(device["fields_schema"] or "[]")):
+            device_data = json.loads(device["custom_data"] or "{}")
+            device_data["linha_vinculada"] = line
+            conn.execute("UPDATE assets SET custom_data = ?, updated_at = ? WHERE id = ?",
+                         (json.dumps(device_data, ensure_ascii=False), now_iso(), device_id))
+        bound.add(chip_id)
+        parts = [f"Chip {chip['tag_code']}"]
+        if device:
+            parts.append(f"no aparelho {device['tag_code']}")
+        if line:
+            parts.append(f"com a linha {line}")
+        logs.append(" ".join(parts) + " vinculado no estoque.")
+    state["bound_chips"] = sorted(bound)
+    return logs
+
+
 def set_item_recipient(ticket_id: int, asset_id: int, registration: str, technician: str,
                        *, item_notes: Optional[str] = None, item_line: Optional[str] = None,
                        item_iccid: Optional[str] = None) -> None:
@@ -108,6 +223,7 @@ def set_item_recipient(ticket_id: int, asset_id: int, registration: str, technic
             raise ValueError("Este item já foi entregue.")
         state = json.loads(ticket["state_json"])
         recipient = _set_item_recipient(conn, state, asset_id, registration)
+        _sync_chip_recipients(conn, state, asset_id)
         if item_notes is not None:
             conn.execute("UPDATE ticket_assets SET notes = ? WHERE ticket_id = ? AND asset_id = ?",
                          (item_notes.strip(), ticket_id, asset_id))
@@ -307,6 +423,17 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             la["item_iccid"] = st.get("item_iccids", {}).get(asset_key) or custom_data.get("iccid", "")
             linked_assets.append(la)
 
+        kit = kit_recipient(st)
+        d["kit_person"] = get_registered_user(conn, kit) if kit else None
+        pairs = st.get("item_chip_device", {})
+        for la in linked_assets:
+            la["device_number"] = str(json.loads(la["custom_data"] or "{}").get("numero_aparelho") or "")
+            la["from_kit"] = bool(d["kit_person"] and not la["recipient"])
+            if la["from_kit"]:
+                la["recipient"], la["recipient_registration"] = d["kit_person"], kit
+            la["is_chip"] = la["can_set_iccid"]
+            la["device_id"] = pairs.get(str(la["asset_id"]))
+            la["chips"] = [c for c in linked_assets if pairs.get(str(c["asset_id"])) == la["asset_id"]]
         d["linked_assets"] = linked_assets
 
         # Anexos do chamado
@@ -501,7 +628,11 @@ def unlink_asset_from_ticket(ticket_id: int, asset_id: int, technician: str) -> 
             recipient = state.get("item_recipients", {}).pop(str(asset_id), None)
             line = state.get("item_lines", {}).pop(str(asset_id), None)
             iccid = state.get("item_iccids", {}).pop(str(asset_id), None)
-            if recipient or line or iccid:
+            pairs = state.get("item_chip_device", {})
+            paired = [chip for chip, device in pairs.items() if chip == str(asset_id) or int(device) == asset_id]
+            for chip in paired:
+                pairs.pop(chip, None)
+            if recipient or line or iccid or paired:
                 conn.execute("UPDATE tickets SET state_json = ? WHERE id = ?",
                              (json.dumps(state, ensure_ascii=False), ticket_id))
             _append_timeline_in_conn(
@@ -672,7 +803,7 @@ def complete_phase_and_advance(
 
         required_types = set(state.get("required_asset_types", []))
         is_delivery = any((rule.get("movement_type") or "").strip().casefold() == "entrega" for rule in ph.get("rules", []))
-        if is_delivery or (required_types and phase_index == len(phases) - 1):
+        if is_delivery or ph.get("requires_items") or (required_types and phase_index == len(phases) - 1):
             linked_types = {item["slug"] for item in conn.execute("""
                 SELECT et.slug FROM ticket_assets ta JOIN assets a ON a.id = ta.asset_id
                 JOIN entity_types et ON et.id = a.type_id WHERE ta.ticket_id = ?
@@ -682,6 +813,15 @@ def complete_phase_and_advance(
                 missing = ", ".join(names.get(slug, slug) for slug in sorted(required_types - linked_types))
                 message = f"Vincule os itens que faltam: {missing}." if missing else "Vincule pelo menos um item antes de concluir."
                 return {"ok": False, "errors": [message], "rule_logs": []}
+
+        kit = kit_recipient(state)
+        if kit:
+            try:
+                for item in conn.execute("SELECT asset_id FROM ticket_assets WHERE ticket_id = ?", (ticket_id,)).fetchall():
+                    if not state.get("item_recipients", {}).get(str(item["asset_id"])):
+                        _set_item_recipient(conn, state, item["asset_id"], kit)
+            except ValueError as exc:
+                return {"ok": False, "errors": [str(exc)], "rule_logs": []}
 
         if is_delivery and state.get("require_item_recipients"):
             recipients = state.get("item_recipients", {})
@@ -715,6 +855,7 @@ def complete_phase_and_advance(
             conn.execute("RELEASE SAVEPOINT apply_phase_rules")
             return {"ok": False, "errors": [str(exc)], "rule_logs": []}
         conn.execute("RELEASE SAVEPOINT apply_phase_rules")
+        rule_logs += _bind_delivered_chips(conn, ticket_id, state)
         ph["rules_execution_log"] = rule_logs
 
         timeline = state.setdefault("timeline", [])

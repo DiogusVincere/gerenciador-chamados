@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="max-w-5xl mx-auto space-y-5">
-  <h1 class="text-2xl font-bold text-slate-900">{{ 'Novo usuário' if compact else 'Usuários dos ativos' }}</h1>
+  <h1 class="text-2xl font-bold text-slate-900">{{ 'Nova pessoa' if compact else 'Pessoas' }}</h1>
 
   <div class="grid gap-5 {{ 'lg:grid-cols-2' if not compact }}">
     <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -37,7 +37,13 @@
             </label>
           </div>
         </fieldset>
-        <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Cadastrar usuário</button>
+        <label class="block text-sm font-semibold">E-mail <span class="font-normal text-slate-400">(opcional)</span>
+          <input name="email" type="email" value="{{ submitted.get('email', '') }}" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+        </label>
+        <label class="block text-sm font-semibold">Endereço para entrega <span class="font-normal text-slate-400">(opcional)</span>
+          <textarea name="address" rows="2" placeholder="Rua, número, bairro, cidade - UF, CEP" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">{{ submitted.get('address', '') }}</textarea>
+        </label>
+        <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Cadastrar pessoa</button>
       </form>
     </section>
 
@@ -87,10 +93,16 @@
             {% endfor %}
           </select>
         </label>
+        <label class="block text-sm font-semibold">E-mail
+          <input name="email" type="email" value="{{ user.email }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+        </label>
+        <label class="block text-sm font-semibold">Endereço para entrega
+          <textarea name="address" rows="2" placeholder="Rua, número, bairro, cidade - UF, CEP" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">{{ user.address }}</textarea>
+        </label>
         <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Salvar alterações</button>
       </form>
     </details>
-    <h3 class="font-bold">Ativos vinculados ({{ links.assets|length }})</h3>
+    <h3 class="font-bold">Itens com esta pessoa ({{ links.assets|length }})</h3>
     <ul class="divide-y divide-slate-200">
       {% for asset in links.assets %}
       <li class="py-2 text-sm"><a href="/ativos/{{ asset.id }}" class="font-semibold text-blue-700">{{ asset.display_name }}</a> · {{ asset.type_name }} · {{ asset.tag_code }}</li>

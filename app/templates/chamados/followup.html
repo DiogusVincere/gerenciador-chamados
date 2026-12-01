@@ -1,48 +1,112 @@
-<section id="ticket-followup" aria-labelledby="ticket-followup-title"
-         class="scroll-mt-24 space-y-3 rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
-  <div>
-    <h2 id="ticket-followup-title" class="font-bold text-slate-900">Anotações das etapas</h2>
-    <p class="text-sm text-slate-600">{{ ticket.progress.completed_phases }} de {{ ticket.progress.total_phases }} etapas concluídas</p>
+{# Resumo do chamado: preenchido ao vivo conforme o técnico avança. Recebe apenas ticket e hierarchy_by_id. #}
+{% set p = ticket.progress %}
+<section id="ticket-followup" aria-labelledby="ticket-followup-title" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+  <div class="flex items-baseline justify-between gap-2">
+    <h2 id="ticket-followup-title" class="text-xs font-bold uppercase tracking-wide text-slate-500">Resumo do chamado</h2>
+    <span class="text-xs font-semibold text-slate-500">{{ p.completed_phases }} de {{ p.total_phases }} passos</span>
+  </div>
+  <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
+    <div class="h-full rounded-full bg-emerald-500 transition-all" style="width: {{ p.percent }}%"></div>
   </div>
 
-  {% if ticket.requester_name or ticket.state.line_number %}
-  <dl class="space-y-1 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-    {% if ticket.requester_name %}<div><dt class="inline font-semibold">Quem abriu o chamado:</dt> <dd class="inline">{{ ticket.requester_name }}</dd></div>{% endif %}
-    {% if ticket.state.line_number %}<div><dt class="inline font-semibold">Linha:</dt> <dd class="inline">{{ ticket.state.line_number }}</dd></div>{% endif %}
+  {% macro row(key, label, value) -%}
+  <div class="flex justify-between gap-3 py-1">
+    <dt class="shrink-0 text-slate-500">{{ label }}</dt>
+    <dd data-k="{{ key }}" class="min-w-0 break-words text-right {{ 'font-semibold text-slate-900' if value else 'text-slate-300' }}">{{ value or '—' }}</dd>
+  </div>
+  {%- endmacro %}
+
+  <dl class="mt-4 text-sm">
+    {{ row('ref', 'Chamado', ticket.external_ref and '#' ~ ticket.external_ref) }}
+    {{ row('tipo', 'Tipo', ticket.template_name_snapshot) }}
+    {{ row('solicitante', 'Quem abriu', ticket.requester_name) }}
+    {% if ticket.hierarchy_id %}{{ row('cr', 'CR', hierarchy_by_id.get(ticket.hierarchy_id)) }}{% endif %}
+    {% if ticket.state.line_number %}{{ row('linha', 'Linha', ticket.state.line_number) }}{% endif %}
+  </dl>
+
+  {% if ticket.kit_person %}
+  {% set kp = ticket.kit_person %}
+  <h3 class="mt-4 border-t border-dashed border-slate-200 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Responsável pelo kit</h3>
+  <dl class="mt-1 text-sm">
+    {{ row('kit-nome', 'Nome', kp.name) }}
+    {{ row('kit-mat', 'Matrícula', kp.registration) }}
+    {{ row('kit-cr', 'CR', hierarchy_by_id.get(kp.hierarchy_id)) }}
+    {{ row('kit-email', 'E-mail', kp.email) }}
+    {{ row('kit-end', 'Endereço', kp.address) }}
   </dl>
   {% endif %}
 
-  {% set progress = namespace(has_details=false) %}
+  {% if ticket.linked_assets %}
+  <h3 class="mt-4 border-t border-dashed border-slate-200 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Itens</h3>
+  <ul class="mt-2 space-y-3 text-sm">
+    {% for a in ticket.linked_assets if not a.device_id %}
+    <li data-k="item-{{ a.asset_id }}">
+      <p class="font-semibold text-slate-900">{{ a.display_name }}
+        {% if a.delivered_at %}<span class="ml-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Entregue</span>{% endif %}
+      </p>
+      <p class="break-all text-xs text-slate-500">{{ a.type_name }} · {{ a.tag_code }}</p>
+      {% set who = a.delivered_to if a.delivered_at else (a.recipient.holder if a.recipient else '') %}
+      {% set cr_id = a.delivered_cr if a.delivered_at else (a.recipient.hierarchy_id if a.recipient else none) %}
+      <dl class="mt-1">
+        {{ row('item-' ~ a.asset_id ~ '-quem', 'Recebe', who) }}
+        {% if hierarchy_by_id.get(cr_id) %}{{ row('item-' ~ a.asset_id ~ '-cr', 'CR', hierarchy_by_id.get(cr_id)) }}{% endif %}
+        {% if a.is_chip %}{{ row('item-' ~ a.asset_id ~ '-linha', 'Linha', a.item_line) }}
+        {% else %}
+          {% for c in a.chips %}
+          {{ row('item-' ~ c.asset_id ~ '-iccid', 'Chip', c.tag_code) }}
+          {{ row('item-' ~ c.asset_id ~ '-linha', 'Linha', c.item_line) }}
+          {% else %}{{ row('item-' ~ a.asset_id ~ '-chip', 'Chip', '') }}{% endfor %}
+        {% endif %}
+        {% if a.link_notes %}{{ row('item-' ~ a.asset_id ~ '-obs', 'Obs.', a.link_notes) }}{% endif %}
+      </dl>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
   {% for phase in ticket.state.phases %}
   {% set answers = phase.get('field_values', {}) %}
-  {% set tasks_done = phase.tasks | selectattr('done') | list %}
-  {% set fields = namespace(filled=[]) %}
-  {% for field in phase.fields %}
-    {% if field.key in answers and answers[field.key] not in ('', none) %}
-      {% set fields.filled = fields.filled + [field] %}
+  {% set done_tasks = phase.tasks | selectattr('done') | list %}
+  {% set filled = namespace(items=[]) %}
+  {% for field in phase.fields %}{% if answers.get(field.key) not in ('', none) %}{% set filled.items = filled.items + [field] %}{% endif %}{% endfor %}
+  {% if done_tasks or filled.items or phase.phase_notes %}
+  <div class="mt-4 border-t border-dashed border-slate-200 pt-3 text-sm">
+    <h3 class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+      {% if phase.status == 'concluida' %}<span class="text-emerald-600">✓</span>{% endif %}{{ phase.title }}
+    </h3>
+    {% if filled.items %}
+    <dl class="mt-1">
+      {% for field in filled.items %}
+      {% set v = answers[field.key] %}
+      {{ row('f-' ~ loop.index0 ~ '-' ~ field.key, field.label,
+             (ticket.kit_person.holder if ticket.kit_person and ticket.kit_person.registration == v else v) if field.field_type == 'person'
+             else hierarchy_by_id.get(v | int, 'Local cadastrado') if field.field_type == 'hierarchy_select'
+             else ('Sim' if v in ('Sim', 'true', '1', true) else 'Não') if field.field_type == 'boolean' else v) }}
+      {% endfor %}
+    </dl>
     {% endif %}
-  {% endfor %}
-  {% if fields.filled or phase.phase_notes or tasks_done %}
-    {% set progress.has_details = true %}
-    <div class="space-y-2 border-t border-slate-200 pt-2">
-      <h3 class="text-sm font-semibold text-slate-900">{{ phase.title }}</h3>
-      {% if tasks_done %}<p class="text-xs text-slate-600">{{ tasks_done | length }} de {{ phase.tasks | length }} tarefas marcadas</p>{% endif %}
-      {% if fields.filled %}
-      <dl class="space-y-1 text-sm text-slate-700">
-        {% for field in fields.filled %}
-        {% set value = answers[field.key] %}
-        <div>
-          <dt class="inline font-semibold">{{ field.label }}:</dt>
-          <dd class="inline whitespace-pre-wrap break-words">{% if field.field_type == 'hierarchy_select' %}{{ hierarchy_by_id.get(value | int, 'Local cadastrado') }}{% elif field.field_type == 'boolean' %}{{ 'Sim' if value in ('Sim', 'true', '1', true) else 'Não' }}{% else %}{{ value }}{% endif %}</dd>
-        </div>
-        {% endfor %}
-      </dl>
-      {% endif %}
-      {% if phase.phase_notes %}<p class="whitespace-pre-wrap break-words text-sm text-slate-700"><strong>Observação:</strong> {{ phase.phase_notes }}</p>{% endif %}
-    </div>
+    {% if done_tasks %}
+    <ul class="mt-1 space-y-0.5 text-slate-700">
+      {% for t in done_tasks %}<li data-k="t-{{ t.id }}" class="flex gap-2"><span class="text-emerald-600">✓</span>{{ t.label }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if phase.phase_notes %}<p data-k="obs-{{ loop.index0 }}" class="mt-1 whitespace-pre-wrap break-words text-slate-700"><span class="text-slate-500">Obs.:</span> {{ phase.phase_notes }}</p>{% endif %}
+  </div>
   {% endif %}
   {% endfor %}
-  {% if not progress.has_details %}
-  <p class="text-sm text-slate-600">As respostas e observações das etapas aparecem aqui conforme são salvas.</p>
-  {% endif %}
+
+  {# Texto pronto para colar no sistema oficial da empresa #}
+  <textarea hidden data-summary-text>Chamado #{{ ticket.external_ref }} — {{ ticket.template_name_snapshot }}
+{% if ticket.requester_name %}Quem abriu: {{ ticket.requester_name }}
+{% endif %}{% if ticket.kit_person %}Responsável: {{ ticket.kit_person.name }} (mat. {{ ticket.kit_person.registration }}) · CR {{ hierarchy_by_id.get(ticket.kit_person.hierarchy_id, '-') }}{% if ticket.kit_person.email %} · {{ ticket.kit_person.email }}{% endif %}
+{% if ticket.kit_person.address %}Endereço: {{ ticket.kit_person.address }}
+{% endif %}{% endif %}{% for a in ticket.linked_assets if not a.device_id %}{% set who = a.delivered_to if a.delivered_at else (a.recipient.holder if a.recipient else '') %}- {{ a.type_name }}: {{ a.display_name }} ({{ a.tag_code }}){% if who %} → {{ who }}{% endif %}{% for c in a.chips %} · Chip ICCID {{ c.tag_code }}{% if c.item_line %} · Linha {{ c.item_line }}{% endif %}{% endfor %}{% if a.is_chip and a.item_line %} · Linha {{ a.item_line }}{% endif %}{% if a.delivered_at %} · Entregue{% endif %}
+{% endfor %}{% for phase in ticket.state.phases %}{% set answers = phase.get('field_values', {}) %}{% for t in phase.tasks if t.done %}✓ {{ t.label }}
+{% endfor %}{% for field in phase.fields if answers.get(field.key) not in ('', none) and field.field_type not in ('hierarchy_select', 'person') %}{{ field.label }}: {{ answers[field.key] }}
+{% endfor %}{% if phase.phase_notes %}Obs.: {{ phase.phase_notes }}
+{% endif %}{% endfor %}</textarea>
+  <button type="button" data-copy-summary
+          class="mt-5 w-full rounded-xl bg-blue-50 px-3 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-100">
+    📋 Copiar resumo para o sistema da empresa
+  </button>
 </section>
