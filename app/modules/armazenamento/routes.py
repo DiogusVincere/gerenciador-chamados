@@ -14,6 +14,9 @@ router = APIRouter(prefix="/armazenamento", tags=["Armazenamento & Rede"])
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
 from fastapi.templating import Jinja2Templates
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+from app.filters import registrar as _registrar_filtros  # noqa: E402
+
+_registrar_filtros(templates)
 
 
 def _context(request: Request, **extra):

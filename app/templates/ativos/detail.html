@@ -1,186 +1,229 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="space-y-5" x-data="{ movementOpen: false }">
-  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-    <div>
-      <a href="/ativos" class="text-xs font-bold text-blue-700">← Voltar aos ativos</a>
-      <h1 class="text-2xl font-bold text-slate-900 mt-1">{{ asset.display_name }}</h1>
-      <p class="text-sm text-slate-500 font-mono">{{ asset.tag_code }}</p>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <button @click="movementOpen = true" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">Registrar movimentação</button>
-      <form action="/armazenamento/qr/gerar" method="post" class="inline">
-        <input type="hidden" name="asset_ids" value="{{ asset.id }}" />
-        <button type="submit" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-bold hover:bg-slate-50">
-          Etiqueta QR Code
-        </button>
-      </form>
-      <a href="/ativos/{{ asset.id }}/editar" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-bold hover:bg-slate-50">Editar</a>
-    </div>
-  </div>
+{% set badge = {'emerald': 'bg-emerald-50 text-emerald-700', 'blue': 'bg-blue-50 text-blue-700', 'amber': 'bg-amber-50 text-amber-800',
+                 'rose': 'bg-rose-50 text-rose-700', 'purple': 'bg-purple-50 text-purple-700'} %}
+{% set status = (asset.statuses | selectattr('key', 'equalto', asset.status_key) | list or [{'label': asset.status_key, 'color': 'slate'}])[0] %}
+{% set status_names = {} %}{% for st in asset.statuses %}{% set _ = status_names.update({st.key: st.label}) %}{% endfor %}
+{% set number = asset.custom_data.get('numero_aparelho') %}
+{% set person = links.person %}
+{% set open_ticket = links.open_ticket %}
+{% set tone = {'blue': 'border-blue-200 text-blue-700 hover:bg-blue-50', 'slate': 'border-slate-200 text-slate-700 hover:bg-slate-50',
+               'rose': 'border-rose-200 text-rose-700 hover:bg-rose-50', 'amber': 'border-amber-200 text-amber-800 hover:bg-amber-50'} %}
+<div class="mx-auto max-w-6xl space-y-5" x-data="{ flow: null, manual: false }">
 
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-    <section class="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-      <div>
-        <h2 class="font-bold text-slate-900">Informações principais</h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-          <div><span class="block text-xs text-slate-500">Tipo</span><strong class="text-sm">{{ asset.type_name }}</strong></div>
-          <div><span class="block text-xs text-slate-500">Status</span><strong class="text-sm">{% for status in asset.statuses %}{% if status.key == asset.status_key %}{{ status.label }}{% endif %}{% endfor %}</strong></div>
-          <div><span class="block text-xs text-slate-500">Responsável atual</span><strong class="text-sm">{{ asset.current_holder or '-' }}</strong></div>
-          <div><span class="block text-xs text-slate-500">CR / Localização</span><strong class="text-sm">{{ asset.hierarchy_name or '-' }}</strong></div>
-        </div>
+  {# ---------------- Cabeçalho ---------------- #}
+  <header class="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm sm:px-6">
+    <a href="/ativos" class="text-xs font-semibold text-slate-500 hover:text-slate-800">← Estoque</a>
+    <div class="mt-1 flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h1 class="flex flex-wrap items-center gap-2 text-2xl font-bold text-slate-900">
+          {% if number %}<span class="rounded-lg bg-slate-900 px-2 py-0.5 text-base text-white">Nº {{ number }}</span>{% endif %}
+          {{ asset.display_name }}
+        </h1>
+        <p class="mt-1 text-sm text-slate-500">
+          {{ asset.type_name }} ·
+          <button type="button" data-copy-code="{{ asset.tag_code }}" data-copy-msg="Código copiado." class="font-mono hover:text-blue-700" title="Copiar">{{ asset.tag_code }} ⧉</button>
+        </p>
       </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="rounded-full px-3 py-1 text-sm font-semibold {{ badge.get(status.color, 'bg-slate-100 text-slate-600') }}">{{ status.label }}</span>
+        <a href="/ativos/{{ asset.id }}/editar" class="rounded-xl border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Editar</a>
+        <form action="/armazenamento/qr/gerar" method="post">
+          <input type="hidden" name="asset_ids" value="{{ asset.id }}" />
+          <button class="rounded-xl border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Etiqueta QR</button>
+        </form>
+      </div>
+    </div>
+  </header>
 
-      {% if asset.fields %}
-      <div class="border-t border-slate-100 pt-5">
-        <h2 class="font-bold text-slate-900">Campos do tipo</h2>
-        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+  {% if open_ticket %}
+  <a href="/chamados/{{ open_ticket.id }}" class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-200 bg-blue-50 px-5 py-3 text-sm text-blue-900 hover:bg-blue-100">
+    <span>● Em atendimento: <strong>{{ open_ticket.name }}</strong> #{{ open_ticket.external_ref }}{% if open_ticket.step %} · {{ open_ticket.step }}{% endif %}</span>
+    <span class="font-semibold">Abrir chamado →</span>
+  </a>
+  {% endif %}
+
+  <div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+    <div class="space-y-5">
+
+      {# ---------------- Com quem está + ações ---------------- #}
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Com quem está</h2>
+        {% if person %}
+        <a href="/ativos/usuarios?matricula={{ person.registration | urlencode }}" class="mt-2 flex items-start gap-3 rounded-xl p-2 -mx-2 hover:bg-slate-50">
+          <span class="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-blue-600 text-lg font-bold text-white">{{ person.name[:1] }}</span>
+          <span class="min-w-0 text-sm">
+            <span class="block text-base font-bold text-slate-900">{{ person.name }}</span>
+            <span class="block text-slate-500">{{ person.role or 'Sem cargo' }} · Matrícula {{ person.registration }}{% if person.cr %} · CR {{ person.cr }}{% endif %}</span>
+            {% if person.email or person.address %}<span class="block truncate text-slate-500">{{ person.email }}{% if person.email and person.address %} · {% endif %}{{ person.address }}</span>{% endif %}
+          </span>
+        </a>
+        {% elif asset.current_holder %}
+        <p class="mt-2 text-base font-semibold text-slate-900">{{ asset.current_holder }}</p>
+        <p class="text-xs text-amber-700">Essa pessoa não está no cadastro de Pessoas.</p>
+        {% else %}
+        <p class="mt-2 text-base font-semibold text-slate-900">Ninguém — {{ 'no estoque' if asset.status_key == (asset.statuses[0].key if asset.statuses else 'disponivel') else status.label | lower }}</p>
+        {% endif %}
+        {% if asset.hierarchy_name %}<p class="mt-1 text-sm text-slate-500">CR / local do item: {{ asset.hierarchy_name }}</p>{% endif %}
+
+        {% if not open_ticket %}
+        <div class="mt-5 border-t border-slate-100 pt-4">
+          <p class="text-xs font-bold uppercase tracking-wide text-slate-500">O que aconteceu com este item?</p>
+          <div class="mt-2 grid gap-2 sm:grid-cols-2">
+            {% if not asset.current_holder %}
+            <a href="/chamados/novo" class="rounded-xl border border-blue-200 px-3 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">➜ Entregar para alguém</a>
+            {% endif %}
+            {% for f in flows if asset.current_holder or f.slug == 'danificado-ativo' %}
+            <button type="button" @click="flow = flow === '{{ f.slug }}' ? null : '{{ f.slug }}'"
+                    :class="flow === '{{ f.slug }}' && 'ring-2 ring-blue-200'"
+                    class="rounded-xl border px-3 py-2.5 text-left text-sm font-semibold {{ tone[f.tone] }}">{{ f.icon }} {{ f.label }}</button>
+            {% endfor %}
+          </div>
+          {% for f in flows %}
+          <form x-show="flow === '{{ f.slug }}'" x-cloak method="post" action="/ativos/{{ asset.id }}/acao"
+                class="mt-3 flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+            <input type="hidden" name="slug" value="{{ f.slug }}" />
+            <label class="min-w-[180px] grow text-sm font-semibold text-slate-800">Nº do chamado no Qualitor
+              <input name="external_ref" required autocomplete="off" placeholder="Ex.: 102938"
+                     class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+            </label>
+            <button class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Abrir atendimento →</button>
+            <p class="w-full text-xs text-slate-500">{% if f.slug == 'transferencia-ativo' %}Abre a transferência{% if person %} de {{ person.name }}{% endif %}; no chamado você escolhe o novo responsável.{% else %}Abre "{{ f.label }}" com este item{% if person %} e {{ person.name }}{% endif %} já preenchidos.{% endif %}</p>
+          </form>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+
+      {# ---------------- Vínculos: aparelho ↔ chip ↔ linha ---------------- #}
+      {% if links.device or links.chips or links.line %}
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Ligado a</h2>
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          {% if links.device %}
+          <a href="/ativos/{{ links.device.id }}" class="rounded-xl bg-slate-50 px-3 py-2 ring-1 ring-slate-200 hover:ring-blue-300">📱 {{ links.device.display_name }} <span class="font-mono text-xs text-slate-500">{{ links.device.tag_code }}</span></a>
+          <span class="text-slate-300">→</span>
+          {% endif %}
+          <span class="rounded-xl bg-blue-50 px-3 py-2 font-semibold text-blue-800 ring-1 ring-blue-200">{{ '💳' if 'iccid' in asset.custom_data else '📱' }} este item</span>
+          {% for chip in links.chips %}
+          <span class="text-slate-300">→</span>
+          <a href="/ativos/{{ chip.id }}" class="rounded-xl bg-slate-50 px-3 py-2 ring-1 ring-slate-200 hover:ring-blue-300">💳 Chip <span class="font-mono text-xs text-slate-500">{{ chip.tag_code }}</span></a>
+          {% endfor %}
+          {% if links.line %}
+          <span class="text-slate-300">→</span>
+          <a href="/buscar?q={{ links.line | urlencode }}" class="rounded-xl bg-emerald-50 px-3 py-2 font-semibold text-emerald-800 ring-1 ring-emerald-200">☎ {{ links.line | fone }}</a>
+          {% endif %}
+        </div>
+      </section>
+      {% endif %}
+
+      {# ---------------- Histórico ---------------- #}
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Histórico ({{ asset.movements|length }})</h2>
+        <ol class="mt-3 space-y-0">
+          {% for m in asset.movements %}
+          <li class="relative border-l-2 border-slate-100 pb-4 pl-5 last:pb-0">
+            <span class="absolute -left-[7px] top-1 h-3 w-3 rounded-full {{ 'bg-blue-600' if loop.first else 'bg-slate-300' }}"></span>
+            <p class="text-sm"><strong class="text-slate-900">{{ m.movement_type }}</strong>
+              {% if m.ticket_id %}<a href="/chamados/{{ m.ticket_id }}" class="ml-1 rounded-md bg-purple-50 px-1.5 py-0.5 text-xs font-semibold text-purple-700 hover:underline">Chamado #{{ m.external_ref or m.ticket_id }}</a>{% endif %}
+            </p>
+            {% if m.from_holder != m.to_holder %}<p class="text-sm text-slate-600">{{ m.from_holder or 'Estoque' }} → <strong>{{ m.to_holder or 'Estoque' }}</strong></p>{% endif %}
+            {% if m.from_status != m.to_status and m.to_status %}<p class="text-xs text-slate-500">{{ status_names.get(m.from_status, m.from_status or '-') }} → {{ status_names.get(m.to_status, m.to_status) }}</p>{% endif %}
+            {% if m.notes %}<p class="text-xs text-slate-500">{{ m.notes }}</p>{% endif %}
+            <p class="text-xs text-slate-400">{{ m.created_at }} · {{ m.technician }}</p>
+          </li>
+          {% else %}
+          <li class="text-sm text-slate-500">Nenhuma movimentação ainda.</li>
+          {% endfor %}
+        </ol>
+      </section>
+    </div>
+
+    <aside class="space-y-5">
+      {# ---------------- Chamados ---------------- #}
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Chamados ({{ links.tickets|length }})</h2>
+        <ul class="mt-2 divide-y divide-slate-100 text-sm">
+          {% for t in links.tickets %}
+          <li><a href="/chamados/{{ t.id }}" class="flex items-baseline justify-between gap-2 py-2 hover:text-blue-700">
+            <span class="min-w-0"><span class="font-mono text-xs text-slate-500">#{{ t.external_ref }}</span> <span class="font-semibold">{{ t.name }}</span></span>
+            <span class="shrink-0 text-xs {{ 'font-semibold text-blue-700' if t.status in ('em_andamento', 'pausado') else 'text-slate-400' }}">{{ t.step if t.status in ('em_andamento', 'pausado') else ('Concluído' if t.status == 'concluido' else t.status) }}</span>
+          </a></li>
+          {% else %}
+          <li class="py-2 text-slate-500">Nenhum chamado com este item.</li>
+          {% endfor %}
+        </ul>
+      </section>
+
+      {# ---------------- Dados do item ---------------- #}
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">Dados do item</h2>
+        <dl class="mt-2 divide-y divide-slate-100 text-sm">
           {% for field in asset.fields %}
-          <div>
-            <dt class="text-xs text-slate-500">{{ field.label }}</dt>
-            <dd class="text-sm font-semibold text-slate-800 mt-0.5">
-              {% set value = asset.custom_data[field.key] if field.key in asset.custom_data else '' %}
-              {% if field.field_type == 'boolean' %}{{ 'Sim' if value in [true, 'true', 'True', 1] else 'Não' }}{% else %}{{ value if value != '' else '-' }}{% endif %}
+          {% set value = asset.custom_data.get(field.key, '') %}
+          <div class="flex justify-between gap-3 py-1.5">
+            <dt class="text-slate-500">{{ field.label }}</dt>
+            <dd class="break-all text-right font-semibold {{ 'text-slate-300' if value in ('', none) }}">
+              {% if field.field_type == 'boolean' %}{{ 'Sim' if value in [true, 'true', 'True', 1] else 'Não' }}{% elif field.key in ('numero_linha', 'linha_vinculada') and value %}{{ value | fone }}{% else %}{{ value if value not in ('', none) else '—' }}{% endif %}
             </dd>
           </div>
           {% endfor %}
+          <div class="flex justify-between gap-3 py-1.5"><dt class="text-slate-500">Cadastrado em</dt><dd class="text-right">{{ asset.created_at[:10] }}</dd></div>
         </dl>
-      </div>
-      {% endif %}
+        {% if asset.notes %}<p class="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-sm text-slate-600">{{ asset.notes }}</p>{% endif %}
+      </section>
 
-      {% if asset.notes %}
-      <div class="border-t border-slate-100 pt-5">
-        <h2 class="font-bold text-slate-900">Observações</h2>
-        <p class="text-sm text-slate-600 whitespace-pre-wrap mt-2">{{ asset.notes }}</p>
-      </div>
-      {% endif %}
-    </section>
-
-    <aside class="space-y-5">
-      <section class="bg-white border border-slate-200 rounded-xl p-5">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="font-bold text-slate-900">Anexos</h2>
-        </div>
-        <form action="/ativos/{{ asset.id }}/anexos" method="post" enctype="multipart/form-data" class="mt-3 space-y-2">
-          <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required class="block w-full text-xs text-slate-600" />
-          <input type="text" name="description" placeholder="Descrição do arquivo" class="w-full rounded-lg border-slate-300 text-sm" />
-          <button class="w-full px-3 py-2 rounded-lg bg-slate-800 text-white text-sm font-bold">Enviar</button>
-        </form>
-        <div class="mt-4 space-y-2">
+      {# ---------------- Anexos ---------------- #}
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 class="text-xs font-bold uppercase tracking-wide text-slate-500">📎 Anexos ({{ asset.attachments|length }})</h2>
+        <ul class="mt-2 space-y-1 text-sm">
           {% for attachment in asset.attachments %}
-          <div class="border border-slate-200 rounded-lg p-3">
-            <a href="/ativos/{{ asset.id }}/anexos/{{ attachment.id }}/ver" target="_blank" class="block text-sm font-bold text-blue-700 truncate">{{ attachment.original_filename }}</a>
-            {% if attachment.description %}<p class="text-xs text-slate-500 mt-1">{{ attachment.description }}</p>{% endif %}
-            <p class="text-[11px] text-slate-400 mt-1">{{ attachment.uploaded_by }} · {{ (attachment.file_size / 1024)|round(1) }} KB</p>
-            <form action="/ativos/{{ asset.id }}/anexos/{{ attachment.id }}/excluir" method="post" onsubmit="return confirm('Excluir este anexo?')" class="mt-2">
-              <button class="text-xs font-bold text-rose-600">Excluir</button>
+          <li class="flex items-center justify-between gap-2">
+            <a href="/ativos/{{ asset.id }}/anexos/{{ attachment.id }}/ver" target="_blank" class="truncate font-semibold text-blue-700">{{ attachment.description or attachment.original_filename }}</a>
+            <form action="/ativos/{{ asset.id }}/anexos/{{ attachment.id }}/excluir" method="post" onsubmit="return confirm('Excluir este anexo?')">
+              <button class="text-xs text-slate-400 hover:text-rose-700">Excluir</button>
             </form>
-          </div>
-          {% else %}
-          <p class="text-sm text-slate-500">Nenhum anexo.</p>
+          </li>
           {% endfor %}
-        </div>
+        </ul>
+        <form action="/ativos/{{ asset.id }}/anexos" method="post" enctype="multipart/form-data" class="mt-3">
+          <label class="flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-slate-300 px-3 py-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+            + Anexar termo, NF ou foto
+            <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required class="sr-only" onchange="this.form.submit()" />
+          </label>
+        </form>
       </section>
 
-      <section class="bg-white border border-slate-200 rounded-xl p-5">
-        <h2 class="font-bold text-slate-900">Dados do cadastro</h2>
-        <dl class="mt-3 space-y-2 text-xs">
-          <div class="flex justify-between gap-3"><dt class="text-slate-500">Criado em</dt><dd class="font-semibold">{{ asset.created_at }}</dd></div>
-          <div class="flex justify-between gap-3"><dt class="text-slate-500">Atualizado em</dt><dd class="font-semibold">{{ asset.updated_at }}</dd></div>
-        </dl>
-      </section>
+      {# ---------------- Ajuste manual (raro) ---------------- #}
+      <details class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <summary class="cursor-pointer text-sm font-semibold text-slate-600">Ajuste manual, sem chamado</summary>
+        <p class="mt-2 text-xs text-slate-500">Use só para corrigir o cadastro. O normal é usar as ações acima, que seguem o passo a passo.</p>
+        <form action="/ativos/{{ asset.id }}/movimentar" method="post" class="mt-3 space-y-3 text-sm">
+          <select name="movement_type" required class="block w-full rounded-lg border border-slate-300 px-2.5 py-2">
+            <option value="Ajuste">Ajuste</option><option>Entrega</option><option value="Devolucao">Devolução ao estoque</option><option>Manutencao</option><option>Troca</option><option>Baixa</option>
+          </select>
+          <select name="to_status" required class="block w-full rounded-lg border border-slate-300 px-2.5 py-2">
+            {% for st in asset.statuses %}<option value="{{ st.key }}" {% if st.key == asset.status_key %}selected{% endif %}>{{ st.label }}</option>{% endfor %}
+          </select>
+          <select name="to_holder" class="block w-full rounded-lg border border-slate-300 px-2.5 py-2">
+            <option value="">Sem responsável</option>
+            {% if asset.current_holder and asset.current_holder not in (users | map(attribute='holder') | list) %}<option value="{{ asset.current_holder }}" selected>{{ asset.current_holder }}</option>{% endif %}
+            {% for user in users %}<option value="{{ user.holder }}" {% if asset.current_holder == user.holder %}selected{% endif %}>{{ user.holder }}</option>{% endfor %}
+          </select>
+          <select name="to_hierarchy_id" class="block w-full rounded-lg border border-slate-300 px-2.5 py-2">
+            <option value="">Sem CR</option>
+            {% for node in hierarchy_nodes %}<option value="{{ node.id }}" {% if node.id == asset.hierarchy_id %}selected{% endif %}>{{ node.full_path }}</option>{% endfor %}
+          </select>
+          <input name="notes" required placeholder="Motivo do ajuste" class="block w-full rounded-lg border border-slate-300 px-2.5 py-2" />
+          <button class="rounded-lg border border-slate-300 px-3 py-2 font-semibold hover:bg-slate-50">Registrar ajuste</button>
+        </form>
+        {% if asset.status_key != "baixado" %}
+        <form action="/ativos/{{ asset.id }}/excluir" method="post" onsubmit="return confirm('Dar baixa neste item?')" class="mt-3 border-t border-slate-100 pt-3">
+          <button class="text-xs font-semibold text-rose-600 hover:text-rose-800">Dar baixa definitiva</button>
+        </form>
+        {% endif %}
+      </details>
     </aside>
   </div>
-
-  <section class="bg-white border border-slate-200 rounded-xl p-5">
-    <h2 class="font-bold text-slate-900">Histórico de movimentações</h2>
-    <div class="mt-4 divide-y divide-slate-100">
-      {% for movement in asset.movements %}
-      <div class="py-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-        <div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-sm font-bold text-slate-800">{{ movement.movement_type }}</span>
-            {% if movement.ticket_id %}
-              <a href="/chamados/{{ movement.ticket_id }}" class="text-[11px] px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold hover:underline">
-                Chamado #{{ movement.ticket_id }}
-              </a>
-            {% endif %}
-          </div>
-          <p class="text-xs text-slate-500 mt-0.5">{{ movement.notes or 'Sem observações' }}</p>
-          {% if movement.from_status or movement.to_status %}
-          <p class="text-xs text-slate-600 mt-1">Status: {{ movement.from_status or '-' }} → {{ movement.to_status or '-' }}</p>
-          {% endif %}
-          {% if movement.from_holder or movement.to_holder %}
-          <p class="text-xs text-slate-600 mt-0.5">Responsável: {{ movement.from_holder or 'Estoque' }} → {{ movement.to_holder or 'Estoque' }}</p>
-          {% endif %}
-        </div>
-        <div class="text-xs text-slate-400 sm:text-right">{{ movement.technician }}<br />{{ movement.created_at }}</div>
-      </div>
-      {% else %}
-      <p class="py-4 text-sm text-slate-500">Nenhuma movimentação registrada.</p>
-      {% endfor %}
-    </div>
-  </section>
-
-  <div x-show="movementOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-    <div @click.outside="movementOpen = false" class="w-full max-w-lg bg-white rounded-xl shadow-xl p-5">
-      <div class="flex items-center justify-between gap-3">
-        <h2 class="text-lg font-bold text-slate-900">Nova movimentação</h2>
-        <button @click="movementOpen = false" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
-      </div>
-      <form action="/ativos/{{ asset.id }}/movimentar" method="post" class="mt-4 space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Tipo</label>
-            <select name="movement_type" required class="w-full rounded-lg border-slate-300 text-sm">
-              <option>Entrega</option><option value="Devolucao">Devolução ao estoque</option><option>Manutencao</option><option>Troca</option><option>Baixa</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Novo status</label>
-            <select name="to_status" required class="w-full rounded-lg border-slate-300 text-sm">
-              {% for status in asset.statuses %}<option value="{{ status.key }}" {% if status.key == asset.status_key %}selected{% endif %}>{{ status.label }}</option>{% endfor %}
-            </select>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Novo responsável</label>
-            <select name="to_holder" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="">Sem responsável</option>
-              {% if asset.current_holder and asset.current_holder not in (users | map(attribute='holder') | list) %}
-              <option value="{{ asset.current_holder }}" selected>{{ asset.current_holder }}</option>
-              {% endif %}
-              {% for user in users %}
-              <option value="{{ user.holder }}" {% if asset.current_holder == user.holder %}selected{% endif %}>{{ user.holder }}</option>
-              {% endfor %}
-            </select>
-            <a href="/ativos/usuarios" class="mt-1 inline-block text-xs font-semibold text-blue-700">Cadastrar ou consultar usuários</a>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">CR / Localização de destino</label>
-            <select name="to_hierarchy_id" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="">Sem CR ou local informado</option>
-              {% for node in hierarchy_nodes %}<option value="{{ node.id }}" {% if node.id == asset.hierarchy_id %}selected{% endif %}>{{ node.full_path }}</option>{% endfor %}
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">Observações</label>
-          <textarea name="notes" rows="3" class="w-full rounded-lg border-slate-300 text-sm"></textarea>
-        </div>
-        <div class="flex justify-end gap-2">
-          <button type="button" @click="movementOpen = false" class="px-4 py-2 rounded-lg border border-slate-300 text-sm font-bold">Cancelar</button>
-          <button class="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-bold">Registrar</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  {% if asset.status_key != "baixado" %}
-  <form action="/ativos/{{ asset.id }}/excluir" method="post" onsubmit="return confirm('Dar baixa neste ativo?')" class="text-right">
-    <button class="text-xs font-bold text-rose-600 hover:text-rose-800">Dar baixa</button>
-  </form>
-  {% endif %}
 </div>
 {% endblock %}

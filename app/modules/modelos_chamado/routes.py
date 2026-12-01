@@ -14,6 +14,9 @@ router = APIRouter(prefix="/modelos", tags=["Modelos de Chamado"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+from app.filters import registrar as _registrar_filtros  # noqa: E402
+
+_registrar_filtros(templates)
 
 
 class ReorderPayload(BaseModel):

@@ -82,6 +82,7 @@ def _normalize_structure(raw_json: str) -> Dict[str, Any]:
         "required_asset_types": [item for item in required_types if isinstance(item, str) and item],
         "allowed_asset_types": [item for item in allowed_types if isinstance(item, str) and item],
         "require_item_recipients": data.get("require_item_recipients") is True,
+        "asset_source": "holder" if data.get("asset_source") == "holder" else "stock",
         "phases": phases,
     }
 

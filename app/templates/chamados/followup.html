@@ -26,7 +26,7 @@
 
   {% if ticket.kit_person %}
   {% set kp = ticket.kit_person %}
-  <h3 class="mt-4 border-t border-dashed border-slate-200 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Responsável pelo kit</h3>
+  <h3 class="mt-4 border-t border-dashed border-slate-200 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500">{{ ticket.kit_label or 'Responsável' }}</h3>
   <dl class="mt-1 text-sm">
     {{ row('kit-nome', 'Nome', kp.name) }}
     {{ row('kit-cargo', 'Cargo', kp.role) }}
@@ -46,17 +46,17 @@
         {% if a.delivered_at %}<span class="ml-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Entregue</span>{% endif %}
       </p>
       <p class="break-all text-xs text-slate-500">{{ a.type_name }} · {{ a.tag_code }}</p>
-      {% set who = a.delivered_to if a.delivered_at else (a.recipient.holder if a.recipient else '') %}
+      {% set who = a.delivered_to if a.delivered_at else (a.current_holder if ticket.holder_flow else (a.recipient.holder if a.recipient else '')) %}
       {% set cr_id = a.delivered_cr if a.delivered_at else (a.recipient.hierarchy_id if a.recipient else none) %}
       <dl class="mt-1">
-        {{ row('item-' ~ a.asset_id ~ '-quem', 'Recebe', who) }}
+        {{ row('item-' ~ a.asset_id ~ '-quem', 'Com' if ticket.holder_flow else 'Recebe', who) }}
         {% if hierarchy_by_id.get(cr_id) %}{{ row('item-' ~ a.asset_id ~ '-cr', 'CR', hierarchy_by_id.get(cr_id)) }}{% endif %}
         {% if a.is_chip %}{{ row('item-' ~ a.asset_id ~ '-linha', 'Linha', a.item_line | fone) }}
         {% else %}
           {% for c in a.chips %}
           {{ row('item-' ~ c.asset_id ~ '-iccid', 'Chip', c.tag_code) }}
           {{ row('item-' ~ c.asset_id ~ '-linha', 'Linha', c.item_line | fone) }}
-          {% else %}{{ row('item-' ~ a.asset_id ~ '-chip', 'Chip', '') }}{% endfor %}
+          {% else %}{% if not ticket.holder_flow %}{{ row('item-' ~ a.asset_id ~ '-chip', 'Chip', '') }}{% endif %}{% endfor %}
         {% endif %}
         {% if a.link_notes %}{{ row('item-' ~ a.asset_id ~ '-obs', 'Obs.', a.link_notes) }}{% endif %}
       </dl>

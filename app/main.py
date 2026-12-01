@@ -75,6 +75,9 @@ async def protect_access(request: Request, call_next):
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+from app.filters import registrar as _registrar_filtros  # noqa: E402
+
+_registrar_filtros(templates)
 
 # Registro dos módulos
 app.include_router(configuracao_router)
@@ -82,6 +85,18 @@ app.include_router(ativos_router)
 app.include_router(modelos_router)
 app.include_router(chamados_router)
 app.include_router(armazenamento_router)
+
+
+@app.get("/buscar", response_class=HTMLResponse)
+def busca_geral(request: Request, q: str = ""):
+    """Uma caixa só: acha pessoa, item, linha ou chamado e mostra o que está ligado a cada um."""
+    from app.modules.chamados import routes as chamados_routes
+    from app.modules.chamados import service as chamados_service
+
+    return chamados_routes.templates.TemplateResponse(
+        request, "busca.html",
+        chamados_routes._base_context(request, q=q, results=chamados_service.search_everything(q), active_nav=""),
+    )
 
 
 @app.get("/")

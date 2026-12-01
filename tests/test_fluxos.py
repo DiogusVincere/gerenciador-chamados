@@ -489,6 +489,68 @@ class OperationalFlowsTest(unittest.TestCase):
             "row__cr_name": [""], "row__role": [""], "row__email": [""], "row__address": [""]}))
         self.assertIn("Linha 1".encode(), body)
 
+    def test_asset_management_flows_and_global_search(self):
+        inventory.create_user("Alice Prado", "1001", self.cr, email="a@x.com", role="Gerente", address="Rua 1")
+        inventory.create_user("Bruno Lima", "1002", self.cr, email="b@x.com", role="Supervisor", address="Rua 2")
+        phone = self.phone()
+        inventory.register_movement(phone, "Entrega", "em_uso", "Alice Prado (1001)", self.cr, "Teste", "")
+
+        def run(ticket, values_by_phase):
+            for index, values in enumerate(values_by_phase):
+                phase = tickets.get_ticket(ticket)["state"]["phases"][index]
+                result = tickets.complete_phase_and_advance(
+                    ticket, index, [t["id"] for t in phase["tasks"]], values, "", "Teste")
+                if not result["ok"]:
+                    return result
+            return {"ok": True}
+
+        def start(slug, ref, path=f"/ativos/{phone}/acao", **extra):
+            status, headers, _ = asyncio.run(request("POST", path, form={"slug": slug, "external_ref": ref, **extra}))
+            self.assertEqual(status, 303)
+            location = headers[b"location"].decode()
+            self.assertIn("/chamados/", location, location)
+            return int(location.split("?")[0].rsplit("/", 1)[-1])
+
+        # Ficha do item mostra com quem está e as ações
+        _, _, body = asyncio.run(request("GET", f"/ativos/{phone}"))
+        self.assertIn(b"Alice Prado", body)
+        self.assertIn("Transferir para outra pessoa".encode(), body)
+
+        # Transferência Alice -> Bruno
+        ticket = start("transferencia-ativo", "T-1")
+        _, _, body = asyncio.run(request("GET", f"/ativos/{phone}"))
+        self.assertIn("Em atendimento".encode(), body)
+        self.assertTrue(run(ticket, [{"novo_responsavel": "1002"}, {}])["ok"])
+        self.assertEqual(inventory.get_asset(phone)["current_holder"], "Bruno Lima (1002)")
+        self.assertEqual(inventory.get_asset(phone)["movements"][0]["movement_type"], "Transferência")
+        self.assertEqual(inventory.get_asset(phone)["movements"][0]["from_holder"], "Alice Prado (1001)")
+
+        # Devolução: pessoa vem preenchida; fica pendente e depois volta ao estoque
+        ticket = start("devolucao-ativo", "D-1")
+        state = tickets.get_ticket(ticket)
+        self.assertEqual(state["kit_person"]["registration"], "1002")
+        self.assertTrue(run(ticket, [{"quem_devolve": "1002"}])["ok"])
+        self.assertEqual(inventory.get_asset(phone)["status_key"], "pendente_recolhimento")
+        self.assertEqual(inventory.get_asset(phone)["current_holder"], "")
+        phase = tickets.get_ticket(ticket)["state"]["phases"][1]
+        self.assertTrue(tickets.complete_phase_and_advance(ticket, 1, [t["id"] for t in phase["tasks"]], {}, "", "T")["ok"])
+        self.assertEqual(inventory.get_asset(phone)["status_key"], "disponivel")
+
+        # Perda/roubo e desligamento a partir da pessoa
+        inventory.register_movement(phone, "Entrega", "em_uso", "Alice Prado (1001)", self.cr, "Teste", "")
+        ticket = start("desligamento-colaborador", "X-1", path="/ativos/usuarios/acao", registration="1001")
+        self.assertEqual([a["asset_id"] for a in tickets.get_ticket(ticket)["linked_assets"]], [phone])
+        tickets.update_ticket_status_and_notes(ticket, "cancelado", "", "Teste")
+        ticket = start("perda-roubo-ativo", "P-1")
+        self.assertTrue(run(ticket, [{"quem_estava": "1001", "ocorrencia": "Roubo", "data_ocorrencia": "2026-12-01"}, {}])["ok"])
+        self.assertEqual(inventory.get_asset(phone)["status_key"], "perdido_roubado")
+
+        # Busca geral acha pessoa, item e chamados ligados
+        _, _, body = asyncio.run(request("GET", "/buscar", query={"q": "Alice"}))
+        self.assertIn(b"Alice Prado", body)
+        _, _, body = asyncio.run(request("GET", "/buscar", query={"q": "012345678901234"}))
+        self.assertIn(b"P-1", body)
+
     def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
         inventory.create_user("Pessoa C", "0333", self.cr)
         phone, chip = self.phone(), self.sim()

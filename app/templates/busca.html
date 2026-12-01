@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block content %}
+{% set badge = {'emerald': 'bg-emerald-50 text-emerald-700', 'blue': 'bg-blue-50 text-blue-700', 'amber': 'bg-amber-50 text-amber-800',
+                 'rose': 'bg-rose-50 text-rose-700', 'purple': 'bg-purple-50 text-purple-700'} %}
+{% set total = results.people|length + results['items']|length + results.tickets|length %}
+<div class="mx-auto max-w-5xl space-y-5">
+  <form method="get" action="/buscar">
+    <input type="search" name="q" value="{{ q }}" autofocus aria-label="Buscar"
+           placeholder="🔎 Nome, matrícula, Nº do aparelho, IMEI, ICCID, linha, CR ou nº do chamado"
+           class="block w-full rounded-2xl border border-slate-300 bg-white px-5 py-4 text-lg shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-100" />
+  </form>
+
+  {% if q %}
+  <p class="text-sm text-slate-500">{{ total }} resultado(s) para "<strong class="text-slate-800">{{ q }}</strong>"</p>
+  {% endif %}
+
+  {% if results.people %}
+  <section>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Pessoas ({{ results.people|length }})</h2>
+    <div class="grid gap-3 sm:grid-cols-2">
+      {% for p in results.people %}
+      <a href="/ativos/usuarios?matricula={{ p.registration | urlencode }}" class="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-blue-300">
+        <p class="flex items-baseline justify-between gap-2"><span class="font-bold text-slate-900">{{ p.name }}</span><span class="font-mono text-xs text-slate-400">{{ p.registration }}</span></p>
+        <p class="text-sm text-slate-500">{{ p.role or 'Sem cargo' }}{% if p.cr_code or p.cr_name %} · CR {{ [p.cr_code, p.cr_name] | select | join(' - ') }}{% endif %}</p>
+        {% if p['items'] %}
+        <ul class="mt-2 space-y-0.5 text-sm">
+          {% for item in p['items'] %}<li class="truncate">{{ '💳' if 'Chip' in item.type_name else '📱' }} {{ item.display_name }} <span class="font-mono text-xs text-slate-400">{{ item.tag_code }}</span></li>{% endfor %}
+        </ul>
+        {% else %}<p class="mt-2 text-xs text-slate-400">Sem itens com ela.</p>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if results['items'] %}
+  <section>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Itens ({{ results['items']|length }})</h2>
+    <ul class="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {% for a in results['items'] %}
+      {% set data = a.custom_data if a.custom_data is mapping else {} %}
+      {% set line = data.get('numero_linha') or data.get('linha_vinculada') %}
+      <li>
+        <a href="/ativos/{{ a.id }}" class="grid gap-x-4 gap-y-1 px-4 py-3 hover:bg-slate-50 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] sm:items-center">
+          <span class="min-w-0">
+            <span class="block truncate font-semibold text-slate-900">{% if data.get('numero_aparelho') %}<span class="mr-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white">Nº {{ data.numero_aparelho }}</span>{% endif %}{{ a.display_name }}</span>
+            <span class="block truncate font-mono text-xs text-slate-500">{{ a.type_name }} · {{ a.tag_code }}{% if line %} · ☎ {{ line | fone }}{% endif %}{% if data.get('aparelho_vinculado') %} · no aparelho {{ data.aparelho_vinculado }}{% endif %}</span>
+          </span>
+          <span class="min-w-0 text-sm text-slate-600">
+            <span class="block truncate">{{ a.current_holder or 'No estoque' }}</span>
+            {% if a.reserved_ticket_id %}<span class="block text-xs font-semibold text-blue-700">Em atendimento</span>{% endif %}
+          </span>
+          <span class="rounded-full px-2.5 py-1 text-xs font-semibold {{ badge.get(a.status_color, 'bg-slate-100 text-slate-600') }}">{{ a.status_label }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if results.tickets %}
+  <section>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Chamados ({{ results.tickets|length }})</h2>
+    <ul class="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {% for t in results.tickets %}
+      <li><a href="/chamados/{{ t.id }}" class="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3 hover:bg-slate-50">
+        <span><span class="font-mono text-sm text-slate-500">#{{ t.external_ref }}</span> <span class="font-semibold text-slate-900">{{ t.template_name_snapshot }}</span></span>
+        <span class="text-sm {{ 'font-semibold text-blue-700' if t.status in ('em_andamento', 'pausado') else 'text-slate-400' }}">
+          {{ (t.current_phase_title or '') if t.status in ('em_andamento', 'pausado') else ('Concluído' if t.status == 'concluido' else 'Cancelado') }}
+        </span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if q and not total %}
+  <p class="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500">Nada encontrado. Tente parte do nome, só os números da linha ou os últimos dígitos do IMEI.</p>
+  {% elif not q %}
+  <p class="text-center text-sm text-slate-500">Dica: aperte <kbd class="rounded border border-slate-300 bg-white px-1.5 font-mono">/</kbd> em qualquer tela para buscar.</p>
+  {% endif %}
+</div>
+{% endblock %}

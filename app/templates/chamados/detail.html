@@ -17,7 +17,7 @@
                   title="Copiar o número do chamado" class="text-base font-semibold text-slate-400 hover:text-blue-700">#{{ ticket.external_ref }} ⧉</button>
         </h1>
         <p class="mt-1 text-sm text-slate-500">
-          {% if ticket.kit_person %}Para <strong class="text-slate-800">{{ ticket.kit_person.name }}</strong>{% if hierarchy_by_id.get(ticket.kit_person.hierarchy_id) %} · CR {{ hierarchy_by_id.get(ticket.kit_person.hierarchy_id) }}{% endif %}{% endif %}
+          {% if ticket.kit_person %}{{ ticket.kit_label }}: <a href="/ativos/usuarios?matricula={{ ticket.kit_person.registration | urlencode }}" class="font-semibold text-slate-800 hover:text-blue-700">{{ ticket.kit_person.name }}</a>{% if hierarchy_by_id.get(ticket.kit_person.hierarchy_id) %} · CR {{ hierarchy_by_id.get(ticket.kit_person.hierarchy_id) }}{% endif %}{% endif %}
           {% if ticket.requester_name %}{{ ' · ' if ticket.kit_person }}Aberto por {{ ticket.requester_name }}{% endif %}
         </p>
       </div>

@@ -397,3 +397,23 @@
 - **Pessoas:** lista com busca e o aviso "Falta cargo/e-mail/endereço". Ao lado fica a ficha editável, os itens com a pessoa e o histórico. Há "+ Nova pessoa" e **"Cadastrar várias (Excel)"** (POST /ativos/usuarios/lote): o CR é achado pelo código e criado se vier com nome. As linhas com erro voltam preenchidas para corrigir.
 - O componente `gridTable` em app.js é compartilhado pelas duas planilhas.
 - Testes: 21 passaram, incluindo `test_stock_grid_and_people_batch`.
+
+### Gestão de itens: vínculos, busca geral e transferência/devolução/perda
+
+- **Roteiros de gestão** (migração `fluxos_gestao_ativos_v1`, Manual 4.2, 5.1, 5.2 e 5.3), todos com `"asset_source": "holder"`, ou seja, itens que estão com pessoas:
+  - **Transferência para outro colaborador**: a regra nova "Transferência" muda o dono sem exigir devolução antes e continua barrando dois aparelhos para a mesma pessoa.
+  - **Devolução para a sede**: o item fica Pendente de recolhimento e depois volta ao estoque.
+  - **Perda, roubo ou furto**: o item fica Perdido / Roubado.
+  - **Aparelho danificado**: o item fica Quebrado / Danificado.
+  - **Desligamento de colaborador**: os itens ficam Pendentes de recolhimento e depois voltam ao estoque.
+- Situações novas nos tipos de celular, chip e modem: Pendente de recolhimento, Quebrado / Danificado e Perdido / Roubado.
+- O motor aceita itens com pessoa nesses roteiros (`_linkable_asset`). Na tela do chamado, a busca mostra os itens da pessoa e o cartão mostra "Com Fulano". `kit_label` dá o nome certo da pessoa (Novo responsável, Quem devolve...).
+- **Ficha do item** (`templates/ativos/detail.html`):
+  - topo: com quem está (cargo, CR, e-mail e endereço) e aviso "Em atendimento" com link;
+  - **ações em 1 clique** (pede só o nº do Qualitor) via POST /ativos/{id}/acao;
+  - **Ligado a**: aparelho → chip → linha;
+  - histórico em linha do tempo, chamados, dados, anexos e o ajuste manual recolhido.
+- **Ficha da pessoa**: as ações valem para todos os itens dela (POST /ativos/usuarios/acao).
+- **Busca geral** (GET /buscar, caixa no topo e tecla "/"): acha pessoas (com os itens), itens (Nº, IMEI, ICCID e linha, inclusive só os dígitos) e chamados ligados.
+- Os filtros Jinja ficam em `app/filters.py` (`fone`) e valem para todas as telas.
+- Testes: 22 passaram, incluindo `test_asset_management_flows_and_global_search`.

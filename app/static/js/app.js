@@ -508,3 +508,14 @@ window.gridTable = function gridTable({ columns, rows, single = false, key = nul
     },
   };
 };
+
+/* Tecla "/" em qualquer tela: vai para a busca geral. */
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "/" || event.ctrlKey || event.metaKey) return;
+  const tag = (event.target.tagName || "").toLowerCase();
+  if (["input", "textarea", "select"].includes(tag) || event.target.isContentEditable) return;
+  const box = document.getElementById("busca-geral");
+  event.preventDefault();
+  if (box && box.offsetParent) box.focus();
+  else window.location.href = "/buscar";
+});

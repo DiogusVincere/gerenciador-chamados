@@ -11,9 +11,21 @@ from app.config_loader import ensure_data_directories
 from app.modules.ativos import service
 from app.modules.configuracao import service as config_service
 
+# Ações de gestão (Manual Sapore 4.2, 5.1, 5.2, 5.3): cada uma abre um roteiro já preenchido
+FLOWS = [
+    {"slug": "transferencia-ativo", "label": "Transferir para outra pessoa", "icon": "⇄", "tone": "blue"},
+    {"slug": "devolucao-ativo", "label": "Devolver para a sede", "icon": "↩", "tone": "slate"},
+    {"slug": "perda-roubo-ativo", "label": "Perda, roubo ou furto", "icon": "⚠", "tone": "rose"},
+    {"slug": "danificado-ativo", "label": "Quebrado / danificado", "icon": "🔧", "tone": "amber"},
+    {"slug": "desligamento-colaborador", "label": "Desligamento", "icon": "⏏", "tone": "slate", "person_only": True},
+]
+
 router = APIRouter(prefix="/ativos", tags=["Ativos"])
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+from app.filters import registrar as _registrar_filtros  # noqa: E402
+
+_registrar_filtros(templates)
 
 
 def _base_context(request: Request, **extra):
@@ -204,7 +216,7 @@ def _render_users(request: Request, matricula: str = "", *, compact=False, error
         _base_context(
             request, users=users, user=user, hierarchy_nodes=hierarchy_nodes,
             compact=compact, submitted=submitted or {}, err=error or request.query_params.get("err", ""),
-            shown_users=shown, q=q, batch_rows=batch_rows or [], show_batch=show_batch or bool(batch_rows),
+            shown_users=shown, q=q, flows=FLOWS, batch_rows=batch_rows or [], show_batch=show_batch or bool(batch_rows),
             links=service.list_user_links(user["holder"], user["previous_holders"]) if user else None,
         ),
         status_code=422 if error else 200,
@@ -281,6 +293,23 @@ def cadastrar_usuario_ativo(
     )
 
 
+@router.post("/usuarios/acao")
+def acao_da_pessoa(request: Request, registration: str = Form(...), slug: str = Form(...), external_ref: str = Form("")):
+    from app.modules.chamados import service as chamados_service
+    user = next((u for u in service.list_users() if u["registration"] == registration.strip().upper()), None)
+    profile = f"/ativos/usuarios?matricula={quote(registration.strip().upper(), safe='')}"
+    if not user:
+        return _redirect("/ativos/usuarios", err="Pessoa não encontrada.")
+    items = service.list_user_links(user["holder"], user["previous_holders"])["assets"]
+    try:
+        ticket_id = chamados_service.start_management_ticket(
+            slug, external_ref, [item["id"] for item in items], user["registration"],
+            _base_context(request)["current_technician"])
+    except ValueError as exc:
+        return _redirect(profile, err=str(exc))
+    return _redirect(f"/chamados/{ticket_id}", msg="Atendimento aberto com os itens da pessoa.")
+
+
 @router.post("/usuarios/editar")
 def editar_usuario_ativo(
     name: str = Form(...),
@@ -315,10 +344,27 @@ def detalhe_asset(request: Request, asset_id: int):
         _base_context(
             request,
             asset=asset,
+            links=service.asset_links(asset),
+            flows=[f for f in FLOWS if not f.get("person_only")],
             hierarchy_nodes=hierarchy_nodes,
             users=service.list_users(),
         ),
     )
+
+
+@router.post("/{asset_id}/acao")
+def acao_do_item(request: Request, asset_id: int, slug: str = Form(...), external_ref: str = Form("")):
+    from app.modules.chamados import service as chamados_service
+    asset = service.get_asset(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Ativo não encontrado")
+    try:
+        ticket_id = chamados_service.start_management_ticket(
+            slug, external_ref, [asset_id], service.holder_registration(asset["current_holder"]),
+            _base_context(request)["current_technician"])
+    except ValueError as exc:
+        return _redirect(f"/ativos/{asset_id}", err=str(exc))
+    return _redirect(f"/chamados/{ticket_id}", msg="Atendimento aberto.")
 
 
 @router.get("/{asset_id}/editar", response_class=HTMLResponse)
