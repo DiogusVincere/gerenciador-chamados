@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block content %}
+{# Entrada no estoque: dados comuns uma vez + planilha com uma linha por item (1 ou centenas). #}
+{% set values = form_values or {} %}
+{% set input_cls = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100' %}
+{% set first_rows = rows or [{}] %}
+<div class="mx-auto max-w-5xl space-y-5">
+  <div class="flex flex-wrap items-end justify-between gap-3">
+    <div>
+      {% if not compact %}<a href="/ativos" class="text-xs font-semibold text-slate-500 hover:text-slate-800">← Estoque</a>{% endif %}
+      <h1 class="text-2xl font-bold text-slate-900">Entrada no estoque</h1>
+      <p class="text-sm text-slate-500">Um item ou vários de uma vez. O responsável é definido depois, no chamado.</p>
+    </div>
+  </div>
+
+  {# Tipo do item em abas (sem perder tempo com menus) #}
+  <nav aria-label="Tipo de item" class="flex flex-wrap gap-2">
+    {% for type in entity_types %}
+    <a href="/ativos/novo?type_id={{ type.id }}{% if compact %}&amp;rapido=true{% endif %}"
+       {% if selected_type and selected_type.id == type.id %}aria-current="page"{% endif %}
+       class="rounded-xl border px-4 py-2 text-sm font-semibold transition
+              {{ 'border-blue-600 bg-blue-600 text-white shadow-sm' if selected_type and selected_type.id == type.id else 'border-slate-200 bg-white text-slate-700 hover:border-blue-300' }}">
+      {{ type.name }}
+    </a>
+    {% endfor %}
+  </nav>
+
+  {% if selected_type %}
+  <form method="post" action="/ativos/novo{% if compact %}?rapido=true{% endif %}" class="space-y-5"
+        x-data="gridTable({{ {'columns': columns | map(attribute='key') | list, 'rows': first_rows, 'single': compact} | tojson | forceescape }})">
+    <input type="hidden" name="type_id" value="{{ selected_type.id }}" />
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <h2 class="font-bold text-slate-900">1. O que é igual para todos</h2>
+      <div class="mt-4 grid gap-4 sm:grid-cols-2">
+        <label class="block text-sm font-semibold text-slate-800">{{ intake.model.label if intake.model else 'Modelo' }}
+          <input name="fixed_display_name" list="models-list" required value="{{ values.get('fixed_display_name', '') }}"
+                 placeholder="Ex.: Samsung Galaxy A25 128GB" autocomplete="off" class="{{ input_cls }}" />
+          <datalist id="models-list">{% for model in models %}<option value="{{ model }}"></option>{% endfor %}</datalist>
+        </label>
+        <label class="block text-sm font-semibold text-slate-800">CR / local <span class="font-normal text-slate-400">(opcional)</span>
+          <select name="fixed_hierarchy_id" class="{{ input_cls }}">
+            <option value="">Estoque (sem CR)</option>
+            {% for node in hierarchy_nodes %}
+            <option value="{{ node.id }}" {% if values.get('fixed_hierarchy_id', '') == node.id|string %}selected{% endif %}>{{ node.full_path }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% for field in shared_fields %}
+        {% set value = values.get(field.key, '') %}
+        <label class="block text-sm font-semibold text-slate-800 {{ 'sm:col-span-2' if field.field_type == 'textarea' }}">
+          {{ field.label }}{% if not field.required %} <span class="font-normal text-slate-400">(opcional)</span>{% endif %}
+          {% if field.field_type == 'select' %}
+          <select name="{{ field.key }}" {% if field.required %}required{% endif %} class="{{ input_cls }}">
+            <option value="">Escolha</option>
+            {% for option in field.options or [] %}<option value="{{ option }}" {% if value|string == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+          </select>
+          {% elif field.field_type == 'boolean' %}
+          <span class="mt-2 flex items-center gap-2 font-normal"><input type="checkbox" name="{{ field.key }}" value="true" {% if value in ['true', True] %}checked{% endif %} class="h-5 w-5 accent-blue-600" /> Sim</span>
+          {% elif field.field_type == 'textarea' %}
+          <textarea name="{{ field.key }}" rows="2" class="{{ input_cls }}">{{ value }}</textarea>
+          {% else %}
+          <input type="{{ 'number' if field.field_type == 'number' else 'date' if field.field_type == 'date' else 'text' }}"
+                 name="{{ field.key }}" value="{{ value }}" placeholder="{{ field.placeholder or '' }}" {% if field.required %}required{% endif %} class="{{ input_cls }}" />
+          {% endif %}
+        </label>
+        {% endfor %}
+        <label class="block text-sm font-semibold text-slate-800 sm:col-span-2">Observação <span class="font-normal text-slate-400">(opcional)</span>
+          <input name="fixed_notes" value="{{ values.get('fixed_notes', '') }}" placeholder="Ex.: Lote da NF 1234" class="{{ input_cls }}" />
+        </label>
+      </div>
+    </section>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="font-bold text-slate-900">2. {{ 'O item' if compact else 'Os itens' }} <span class="font-normal text-slate-500" x-text="'(' + filled + ')'"></span></h2>
+        {% if not compact %}
+        <p class="text-xs text-slate-500">Bipe com o leitor (pula de linha sozinho) ou <strong>cole do Excel</strong> com as colunas nesta ordem.</p>
+        {% endif %}
+      </div>
+
+      <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
+            <tr>
+              {% if not compact %}<th class="w-10 px-3 py-2">#</th>{% endif %}
+              {% for col in columns %}<th class="px-3 py-2">{{ col.label }}{% if col.required or col == intake.barcode %} *{% endif %}</th>{% endfor %}
+              {% if not compact %}<th class="w-10"></th>{% endif %}
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <template x-for="(row, r) in rows" :key="r">
+              <tr>
+                {% if not compact %}<td class="px-3 py-1.5 text-xs text-slate-400" x-text="r + 1"></td>{% endif %}
+                {% for col in columns %}
+                <td class="px-1.5 py-1">
+                  <input name="row__{{ col.key }}" x-model="row['{{ col.key }}']" autocomplete="off" spellcheck="false"
+                         {% if loop.first and not values %}x-init="r === 0 && $el.focus()"{% endif %}
+                         @paste="paste($event, r, {{ loop.index0 }})" @keydown.enter.prevent="next(r, {{ loop.index0 }})"
+                         :class="isDuplicate('{{ col.key }}', row['{{ col.key }}']) ? 'border-rose-400 bg-rose-50' : 'border-slate-200'"
+                         placeholder="{{ col.placeholder or '' }}"
+                         class="block w-full rounded-lg border px-2.5 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none" />
+                </td>
+                {% endfor %}
+                {% if not compact %}
+                <td class="px-1.5 text-center">
+                  <button type="button" @click="remove(r)" title="Tirar esta linha" class="text-slate-300 hover:text-rose-600">✕</button>
+                </td>
+                {% endif %}
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <p x-show="duplicates" class="mt-2 text-sm font-semibold text-rose-700">Há códigos repetidos (em vermelho).</p>
+      {% if not compact %}
+      <button type="button" @click="add()" class="mt-3 text-sm font-semibold text-blue-700">+ Adicionar linha</button>
+      {% endif %}
+    </section>
+
+    <div class="flex items-center justify-end gap-3">
+      {% if not compact %}<a href="/ativos" class="text-sm font-semibold text-slate-500 hover:text-slate-800">Cancelar</a>{% endif %}
+      <button :disabled="!filled || duplicates"
+              class="rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
+              x-text="filled > 1 ? 'Cadastrar ' + filled + ' itens' : 'Cadastrar item'">Cadastrar</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="rounded-2xl border border-slate-200 bg-white p-6 text-center text-slate-600">Nenhum tipo de item configurado.</p>
+  {% endif %}
+</div>
+{% endblock %}

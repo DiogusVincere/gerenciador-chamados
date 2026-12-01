@@ -456,3 +456,55 @@ document.addEventListener("htmx:afterSwap", () => {
     window.dispatchEvent(new CustomEvent("opening-stock-updated", { detail: types }));
   }
 });
+
+/* Planilha na tela (entrada no estoque e pessoas em lote).
+   - Leitor de código: o Enter pula para a mesma coluna da próxima linha (cria a linha se precisar).
+   - Colar do Excel: linhas e colunas são distribuídas a partir da célula onde colou.
+   - Repetidos na 1ª coluna-chave ficam em vermelho. */
+window.gridTable = function gridTable({ columns, rows, single = false, key = null }) {
+  const blank = () => Object.fromEntries(columns.map((c) => [c, ""]));
+  const keyCol = key || columns.find((c) => /imei_1|iccid|imei_serial|registration|tag_code/.test(c)) || columns[0];
+  return {
+    rows: (rows && rows.length ? rows : [{}]).map((row) => ({ ...blank(), ...row })),
+    get filled() { return this.rows.filter((row) => columns.some((c) => String(row[c] || "").trim())).length; },
+    get duplicates() {
+      const seen = this.rows.map((row) => String(row[keyCol] || "").trim()).filter(Boolean);
+      return seen.length !== new Set(seen).size;
+    },
+    isDuplicate(col, value) {
+      const v = String(value || "").trim();
+      return col === keyCol && v !== "" && this.rows.filter((row) => String(row[col] || "").trim() === v).length > 1;
+    },
+    add() { if (!single) this.rows.push(blank()); },
+    remove(index) {
+      this.rows.splice(index, 1);
+      if (!this.rows.length) this.rows.push(blank());
+    },
+    focus(r, c) {
+      this.$nextTick(() => {
+        const input = this.$root.querySelectorAll("tbody tr")[r]?.querySelectorAll("input")[c];
+        input?.focus();
+      });
+    },
+    next(r, c) {
+      if (single) return;
+      if (r === this.rows.length - 1) this.rows.push(blank());
+      this.focus(r + 1, c);
+    },
+    paste(event, r, c) {
+      const text = (event.clipboardData || window.clipboardData).getData("text");
+      if (!/[\t\n]/.test(text.trim())) return; // um valor só: colagem normal
+      event.preventDefault();
+      const lines = text.replace(/\r/g, "").split("\n").filter((line) => line.trim() !== "");
+      lines.forEach((line, i) => {
+        if (single && i > 0) return;
+        if (!this.rows[r + i]) this.rows.push(blank());
+        line.split("\t").forEach((cell, j) => {
+          const col = columns[c + j];
+          if (col) this.rows[r + i][col] = cell.trim();
+        });
+      });
+      showToast(`${lines.length} linha(s) coladas.`, "info");
+    },
+  };
+};

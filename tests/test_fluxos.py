@@ -457,6 +457,38 @@ class OperationalFlowsTest(unittest.TestCase):
                          ["Coletando informações", "Preparando chip", "Preparando envio", "Enviado"])
         self.assertIn("descarte", [t["id"] for t in phases[-1]["tasks"]])
 
+    def test_stock_grid_and_people_batch(self):
+        phone_type = next(t for t in settings.list_entity_types() if t["slug"] == "celular-corporativo")
+        form = {"type_id": str(phone_type["id"]), "fixed_display_name": "Galaxy A25",
+                "row__numero_aparelho": ["93", "94"], "row__imei_1": ["111111111111111", "222222222222222"],
+                "row__imei_2": ["", "333333333333333"]}
+        status, headers, _ = asyncio.run(request("POST", "/ativos/novo", form=form))
+        self.assertEqual(status, 303)
+        items = {a["tag_code"]: a for a in inventory.list_assets(per_page=50, search="Galaxy A25")["items"]}
+        self.assertEqual(items["111111111111111"]["custom_data"]["numero_aparelho"], "93")
+        self.assertEqual(items["222222222222222"]["custom_data"]["imei_2"], "333333333333333")
+        # Nº do aparelho repetido e código repetido são barrados
+        again = dict(form, **{"row__imei_1": ["444444444444444"], "row__numero_aparelho": ["93"], "row__imei_2": [""]})
+        status, _, body = asyncio.run(request("POST", "/ativos/novo", form=again))
+        self.assertEqual(status, 422)
+        self.assertIn("Nº do aparelho 93".encode(), body)
+        dup = dict(form, **{"row__imei_1": ["555555555555555", "555555555555555"], "row__numero_aparelho": ["", ""]})
+        status, _, body = asyncio.run(request("POST", "/ativos/novo", form=dup))
+        self.assertIn("repetido".encode(), body)
+
+        people = {"row__name": ["Ana A", "Bia B", ""], "row__registration": ["7001", "7002", ""],
+                  "row__cr_code": ["0509", "9999", ""], "row__cr_name": ["", "CR Novo", ""],
+                  "row__role": ["Gerente", "", ""], "row__email": ["ana@x.com", "", ""], "row__address": ["", "", ""]}
+        status, _, _ = asyncio.run(request("POST", "/ativos/usuarios/lote", form=people))
+        self.assertEqual(status, 303)
+        users = {u["registration"]: u for u in inventory.list_users()}
+        self.assertEqual(users["7001"]["hierarchy_id"], self.cr)
+        self.assertEqual(users["7002"]["cr_name"], "CR Novo")
+        status, _, body = asyncio.run(request("POST", "/ativos/usuarios/lote", form={
+            "row__name": ["Ana de novo"], "row__registration": ["7001"], "row__cr_code": ["0509"],
+            "row__cr_name": [""], "row__role": [""], "row__email": [""], "row__address": [""]}))
+        self.assertIn("Linha 1".encode(), body)
+
     def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
         inventory.create_user("Pessoa C", "0333", self.cr)
         phone, chip = self.phone(), self.sim()
