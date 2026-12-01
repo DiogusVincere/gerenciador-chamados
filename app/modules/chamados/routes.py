@@ -20,6 +20,19 @@ TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
+def _formatar_fone(value) -> str:
+    """19998765432 -> (19) 99876-5432; deixa como está o que não reconhecer."""
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    if len(digits) == 11:
+        return f"({digits[:2]}) {digits[2:7]}-{digits[7:]}"
+    if len(digits) == 10:
+        return f"({digits[:2]}) {digits[2:6]}-{digits[6:]}"
+    return str(value or "")
+
+
+templates.env.filters["fone"] = _formatar_fone
+
+
 def _base_context(request: Request, **extra):
     settings = config_service.get_all_settings()
     current_tech = request.cookies.get("current_technician")
@@ -272,6 +285,7 @@ def executar_chamado_detail(
     missing = []
     staged = any(phase.get("requires_items") for phase in phases)
     needs_items = is_delivery or (current_phase or {}).get("requires_items") or (required_types and not staged)
+    items_here = bool(editable_phase and needs_items)
     if editable_phase and needs_items:
         if required_types:
             types = config_service.list_entity_types()
@@ -304,6 +318,7 @@ def executar_chamado_detail(
             hierarchy_by_id=hierarchy_by_id,
             available_assets=available,
             available_chips=available_chips,
+            items_here=items_here,
             unavailable_assets=unavailable,
             users=users,
             phone_lines=service.list_phone_lines(),
@@ -355,6 +370,9 @@ def vincular_destinatario(request: Request, ticket_id: int, asset_id: int,
                          item_iccid: str = Form(""), item_iccid_edit: bool = Form(False)):
     url = f"/chamados/{ticket_id}?phase={phase_idx}&item={asset_id}"
     try:
+        # Linha digitada que ainda não existe: cadastra na hora (sem janela extra)
+        if item_line and item_line.strip() and item_line.strip() not in service.list_phone_lines():
+            item_line = service.register_phone_line(item_line)
         service.set_item_recipient(
             ticket_id, asset_id, recipient_registration.strip(), _get_tech(request),
             item_notes=item_notes, item_line=item_line.strip() if item_line is not None else None,
@@ -363,6 +381,22 @@ def vincular_destinatario(request: Request, ticket_id: int, asset_id: int,
     except ValueError as exc:
         return _redirect(url, err=str(exc))
     return _redirect(url, msg="Dados do item salvos.")
+
+
+@router.post("/{ticket_id}/pessoa")
+def atualizar_pessoa_do_chamado(request: Request, ticket_id: int, registration: str = Form(...),
+                                role: Optional[str] = Form(None), email: Optional[str] = Form(None),
+                                address: Optional[str] = Form(None)):
+    """Completa cargo, e-mail e endereço da pessoa sem sair do chamado."""
+    person = next((u for u in ativos_service.list_users() if u["registration"] == registration.strip().upper()), None)
+    if not person:
+        return JSONResponse({"error": "Pessoa não encontrada."}, status_code=404)
+    try:
+        ativos_service.update_user(person["name"], person["registration"], person["hierarchy_id"],
+                                   email=email, address=address, role=role)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+    return {"ok": True, "followup": _render_followup(request, ticket_id).body.decode("utf-8")}
 
 
 @router.get("/{ticket_id}/etiquetas", response_class=HTMLResponse)

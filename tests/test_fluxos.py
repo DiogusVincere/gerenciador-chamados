@@ -393,7 +393,7 @@ class OperationalFlowsTest(unittest.TestCase):
 
         # 3. Preparando envio: etiquetas prontas
         _, _, labels = asyncio.run(request("GET", f"/chamados/{ticket}/etiquetas"))
-        for text in (line, "4321", "Maria Souza", "#5501", "0509", "Rua A, 10"):
+        for text in ("(19) 98888-0001", "4321", "Maria Souza", "#5501", "0509", "Rua A, 10"):
             self.assertIn(text.encode(), labels)
         self.assertTrue(done(2, {"nf_simples_remessa": "NF-77"})["ok"])
 
@@ -442,7 +442,7 @@ class OperationalFlowsTest(unittest.TestCase):
         tickets.set_item_recipient(ticket, chip, "", "Teste", item_line=line)
         self.assertTrue(done(1, {})["ok"])
         _, _, labels = asyncio.run(request("GET", f"/chamados/{ticket}/etiquetas"))
-        self.assertIn(line.encode(), labels)
+        self.assertIn(b"(11) 97777-0002", labels)
         self.assertNotIn(b"Caixa do aparelho", labels)
         self.assertTrue(done(2, {})["ok"])
         _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
@@ -592,12 +592,12 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn(b"Reservado em outro chamado", body)
         self.assertIn(f'href="/chamados/{reserved}"'.encode(), body)
-        self.assertNotIn(f'<option value="{phone}">'.encode(), body)
+        self.assertNotIn(f'name="asset_id" value="{phone}"'.encode(), body)
         tickets.unlink_asset_from_ticket(reserved, phone, "Teste")
         _, _, body = asyncio.run(request("GET", f"/chamados/{searching}", query={
             "asset_q": "012345678901234", "itens": "true",
         }))
-        self.assertIn(f'<option value="{phone}">'.encode(), body)
+        self.assertIn(f'name="asset_id" value="{phone}"'.encode(), body)
         code, headers, _ = asyncio.run(request("POST", "/chamados/novo", form={
             "template_id": self.templates["entrega-so-aparelho"], "external_ref": "SOLICITANTE",
             "requester_name": "Pessoa que abriu (0123)",

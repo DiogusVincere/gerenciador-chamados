@@ -183,15 +183,14 @@ function initTicketQuickRegistration() {
         showFeedback(contactForm ? "Linha cadastrada. Salve os dados do atendimento para vinculá-la." : "Linha cadastrada e selecionada.");
       }
     } else if (result.kind === "asset") {
-      const stock = document.querySelector("[data-quick-stock]");
-      const accepted = (stock?.dataset.acceptedTypes || "").split(",").filter(Boolean);
-      if (stock && (!accepted.length || accepted.includes(result.type))) {
-        setOption(stock, result.id, result.label).dataset.itemType = result.type;
-        const itemsPanel = stock.closest("details");
-        if (itemsPanel) itemsPanel.open = true;
-        showFeedback("Item cadastrado. Clique em Adicionar item para incluí-lo no atendimento.");
+      const search = document.getElementById("stock-search");
+      if (search) {
+        // Mostra o item recém-cadastrado na busca, pronto para "+ Adicionar"
+        search.value = (result.label || "").split(" · ")[1] || "";
+        search.dispatchEvent(new Event("search", { bubbles: true }));
+        showFeedback("Item cadastrado. Clique em + Adicionar.");
       } else {
-        showFeedback("Ativo cadastrado em estoque. O modelo atual exige outros tipos de ativo.");
+        showFeedback("Item cadastrado no estoque.");
       }
     } else {
       return;
@@ -375,29 +374,71 @@ document.addEventListener("click", (event) => {
 /* Campo "pessoa": mostra os dados cadastrais de quem foi escolhido. */
 function renderPersonCards() {
   document.querySelectorAll("select[data-person-field]").forEach((select) => {
-    const wrap = select.closest("div").parentElement;
-    const card = wrap.querySelector("[data-person-card]");
-    const edit = wrap.querySelector("[data-person-edit]");
+    const card = select.closest("div").parentElement.querySelector("[data-person-card]");
     const option = select.selectedOptions[0];
     if (!card) return;
     card.innerHTML = "";
     if (!option?.value) return;
-    const rows = [["Nome", option.dataset.name], ["Cargo", option.dataset.role], ["Matrícula", option.value], ["CR", option.dataset.cr],
-                  ["E-mail", option.dataset.email], ["Endereço", option.dataset.address]];
-    rows.forEach(([label, value]) => {
-      const row = document.createElement("div");
-      row.innerHTML = `<dt class="inline text-slate-500"></dt> <dd class="inline font-semibold"></dd>`;
-      row.querySelector("dt").textContent = label + ":";
-      const dd = row.querySelector("dd");
-      dd.textContent = value || "falta preencher";
-      if (!value) dd.className = "inline font-semibold text-amber-700";
-      card.appendChild(row);
+    const locked = select.disabled || Boolean(select.closest("fieldset")?.disabled);
+    const box = document.createElement("div");
+    box.className = "grid gap-3 rounded-xl bg-slate-50 p-4 text-sm ring-1 ring-slate-200 sm:grid-cols-3";
+    const fixed = [["Nome", option.dataset.name], ["Matrícula", option.value], ["CR", option.dataset.cr]];
+    fixed.forEach(([label, value]) => {
+      const cell = document.createElement("div");
+      cell.innerHTML = `<p class="text-xs font-semibold text-slate-500"></p><p class="font-semibold text-slate-900"></p>`;
+      cell.children[0].textContent = label;
+      cell.children[1].textContent = value || "falta preencher";
+      if (!value) cell.children[1].className = "font-semibold text-amber-700";
+      box.appendChild(cell);
     });
-    if (edit) edit.href = `/ativos/usuarios?matricula=${encodeURIComponent(option.value)}`;
+    const editable = [["role", "Cargo", "Ex.: Gerente de unidade"], ["email", "E-mail", "nome@empresa.com.br"],
+                      ["address", "Endereço de entrega", "Rua, nº, bairro, cidade - UF, CEP"]];
+    editable.forEach(([key, label, hint]) => {
+      const cell = document.createElement("label");
+      cell.className = key === "address" ? "sm:col-span-3" : key === "email" ? "sm:col-span-2" : "";
+      cell.innerHTML = `<span class="text-xs font-semibold text-slate-500"></span>
+        <input class="mt-1 block w-full rounded-lg border bg-white px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none" />`;
+      cell.children[0].textContent = label + (option.dataset[key] ? "" : " · falta preencher");
+      if (!option.dataset[key]) cell.children[0].className = "text-xs font-semibold text-amber-700";
+      const input = cell.querySelector("input");
+      input.value = option.dataset[key] || "";
+      input.placeholder = hint;
+      input.disabled = locked;
+      input.className += option.dataset[key] ? " border-slate-300" : " border-amber-300";
+      input.dataset.personSave = key;
+      box.appendChild(cell);
+    });
+    card.appendChild(box);
   });
 }
+
+/* Salva cargo, e-mail ou endereço da pessoa direto no chamado. */
+document.addEventListener("change", async (event) => {
+  const input = event.target.closest("[data-person-save]");
+  if (!input) return;
+  const select = input.closest("div").parentElement.querySelector("select[data-person-field]")
+    || document.querySelector("select[data-person-field]");
+  const option = select.selectedOptions[0];
+  const body = new URLSearchParams({ registration: option.value, [input.dataset.personSave]: input.value.trim() });
+  const response = await fetch(select.dataset.personUrl, { method: "POST", body });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    showToast(result.error || "Não foi possível salvar.", "error");
+    return;
+  }
+  option.dataset[input.dataset.personSave] = input.value.trim();
+  if (result.followup) updateTicketFollowup(result.followup);
+  renderPersonCards();
+  showToast("Cadastro da pessoa atualizado.");
+});
+
 document.addEventListener("change", (event) => {
   if (event.target.matches("select[data-person-field]")) renderPersonCards();
+  if (event.target.name === "checked_tasks") {
+    const counter = document.querySelector("[data-tasks-done]");
+    const required = [...document.querySelectorAll("[name=checked_tasks][data-required]")];
+    if (counter) counter.textContent = required.filter((task) => task.checked).length;
+  }
 });
 
 document.addEventListener("DOMContentLoaded", () => {
