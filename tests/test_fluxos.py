@@ -414,6 +414,48 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertEqual([p["title"] for p in phases],
                          ["Coletando informações", "Cadastrando", "Configurando modem", "Preparando envio", "Enviado"])
         self.assertNotIn("Sapore@", json.dumps(phases, ensure_ascii=False))
+        fwa = phases[2]["help_text"]
+        self.assertIn("5 GHz preferencial", fwa)
+        self.assertIn("Sapore_5G", fwa)
+        for slug in ("envio-chip", "troca-chip-danificado", "kit-aparelho-chip-envio"):
+            self.assertNotIn("Sapore@", json.dumps(models.get_ticket_template(self.templates[slug]), ensure_ascii=False))
+
+    def test_chip_shipping_flow_and_damaged_chip_swap(self):
+        inventory.create_user("Ana Lima", "0555", self.cr, email="ana@empresa.com.br", role="Supervisora",
+                              address="Av. B, 20 - Jundiaí - SP")
+        chip = self.sim()
+        ticket = tickets.create_ticket(self.templates["envio-chip"], "C1", "", "", None, "", "Teste", [])
+        self.assertEqual([p["title"] for p in tickets.get_ticket(ticket)["state"]["phases"]],
+                         ["Coletando informações", "Preparando chip", "Preparando envio", "Enviado"])
+
+        def done(index, values):
+            phase = tickets.get_ticket(ticket)["state"]["phases"][index]
+            return tickets.complete_phase_and_advance(
+                ticket, index, [t["id"] for t in phase["tasks"]], values, "", "Teste")
+
+        self.assertTrue(done(0, {"uso_chip": "Totem", "operadora": "Vivo (padrão)",
+                                 "linha_origem": "Linha de estoque (CR 1601) em chip virgem",
+                                 "responsavel_kit": "0555"})["ok"])
+        self.assertFalse(done(1, {})["ok"])
+        tickets.link_asset_to_ticket(ticket, chip, "Principal", "Teste")
+        line = tickets.register_phone_line("(11) 97777-0002")
+        tickets.set_item_recipient(ticket, chip, "", "Teste", item_line=line)
+        self.assertTrue(done(1, {})["ok"])
+        _, _, labels = asyncio.run(request("GET", f"/chamados/{ticket}/etiquetas"))
+        self.assertIn(line.encode(), labels)
+        self.assertNotIn(b"Caixa do aparelho", labels)
+        self.assertTrue(done(2, {})["ok"])
+        _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
+        self.assertIn("O chip foi enviado".encode(), body)
+        self.assertTrue(done(3, {})["ok"])
+        self.assertEqual(inventory.get_asset(chip)["current_holder"], "Ana Lima (0555)")
+        self.assertEqual(inventory.get_asset(chip)["custom_data"]["numero_linha"], line)
+
+        swap = tickets.create_ticket(self.templates["troca-chip-danificado"], "C2", "", "", None, "", "Teste", [])
+        phases = tickets.get_ticket(swap)["state"]["phases"]
+        self.assertEqual([p["title"] for p in phases],
+                         ["Coletando informações", "Preparando chip", "Preparando envio", "Enviado"])
+        self.assertIn("descarte", [t["id"] for t in phases[-1]["tasks"]])
 
     def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
         inventory.create_user("Pessoa C", "0333", self.cr)
