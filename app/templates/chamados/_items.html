@@ -39,7 +39,11 @@
               {% endif %}
             </div>
 
-            {% if can_edit and not asset.delivered_at %}
+            {% if ticket.holder_flow %}
+            <p class="mt-2 text-sm text-slate-600">
+              {% if asset.current_holder %}Com <strong class="text-slate-900">{{ asset.current_holder }}</strong>{% else %}Sem responsável{% endif %}
+            </p>
+            {% elif can_edit and not asset.delivered_at %}
             {# Quem recebe + observação (+ linha, se for chip sozinho). Salva sozinho ao mudar. #}
             <form action="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/destinatario" method="post"
                   hx-post="/chamados/{{ ticket.id }}/ativos/{{ asset.asset_id }}/destinatario" hx-trigger="change"
@@ -77,7 +81,7 @@
             </form>
             {% endif %}
 
-            {% if not asset.is_chip %}
+            {% if not asset.is_chip and not ticket.holder_flow %}
             {# ---------- Chip dentro do aparelho ---------- #}
             <div class="mt-4 rounded-xl bg-slate-50 p-3">
               <p class="text-xs font-bold uppercase tracking-wide text-slate-500">💳 Chip deste aparelho</p>
@@ -141,7 +145,7 @@
                 {% endif %}
               {% endfor %}
             </div>
-            {% elif devices and can_edit and not asset.delivered_at %}
+            {% elif devices and can_edit and not asset.delivered_at and not ticket.holder_flow %}
             <form method="post" action="/chamados/{{ ticket.id }}/ativos/{{ devices[0].asset_id }}/chip"
                   hx-select="#ticket-items" hx-select-oob="#phase-item-requirements, #ticket-followup" hx-target="#ticket-items" hx-swap="outerHTML"
                   class="mt-3 flex flex-wrap items-center gap-2 text-sm">
@@ -171,7 +175,7 @@
                  class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" />
           <div id="stock-results" class="mt-2">
             {% if available_assets %}
-            <p class="mb-1 text-xs text-slate-500">{{ 'Encontrados' if asset_q else 'Disponíveis no estoque' }}{% if available_assets|length > 6 %} (mostrando 6 de {{ available_assets|length }}; digite para filtrar){% endif %}</p>
+            <p class="mb-1 text-xs text-slate-500">{{ 'Encontrados' if asset_q else ('Itens com ' ~ ticket.kit_person.name if ticket.holder_flow and ticket.kit_person else 'Disponíveis no estoque') }}{% if available_assets|length > 6 %} (mostrando 6 de {{ available_assets|length }}; digite para filtrar){% endif %}</p>
             <ul class="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
               {% for item in available_assets[:6] %}
               <li>
@@ -192,9 +196,11 @@
             </ul>
             {% elif asset_q %}
             <p class="rounded-xl bg-white px-3 py-2 text-sm text-slate-500 ring-1 ring-slate-200">Nada disponível com "{{ asset_q }}".</p>
+            {% elif ticket.holder_flow %}
+            <p class="rounded-xl bg-white px-3 py-2 text-sm text-slate-500 ring-1 ring-slate-200">{{ 'Nenhum outro item com ' ~ ticket.kit_person.name ~ '.' if ticket.kit_person else 'Escolha a pessoa acima ou busque pelo item.' }}</p>
             {% endif %}
             {% if asset_q %}{% include "chamados/stock_unavailable.html" %}{% endif %}
-            <button type="button" data-quick-open="/ativos/novo?rapido=true" class="mt-2 text-xs font-semibold text-blue-700">Não está no estoque? Cadastrar agora</button>
+            {% if not ticket.holder_flow %}<button type="button" data-quick-open="/ativos/novo?rapido=true" class="mt-2 text-xs font-semibold text-blue-700">Não está no estoque? Cadastrar agora</button>{% endif %}
           </div>
         </div>
         {% endif %}

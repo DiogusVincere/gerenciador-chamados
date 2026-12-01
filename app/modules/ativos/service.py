@@ -399,7 +399,8 @@ def get_asset(asset_id: int) -> Optional[Dict[str, Any]]:
         item["fields"] = json.loads(item["fields_schema"] or "[]")
         item["statuses"] = json.loads(item["statuses_schema"] or "[]")
         item["movements"] = [dict(r) for r in conn.execute(
-            "SELECT * FROM asset_movements WHERE asset_id = ? ORDER BY created_at DESC, id DESC",
+            "SELECT m.*, t.external_ref FROM asset_movements m LEFT JOIN tickets t ON t.id = m.ticket_id "
+            "WHERE m.asset_id = ? ORDER BY m.created_at DESC, m.id DESC",
             (asset_id,),
         ).fetchall()]
         item["attachments"] = [dict(r) for r in conn.execute(
@@ -771,3 +772,55 @@ def delete_attachment(asset_id: int, attachment_id: int) -> Optional[Dict[str, A
     with db_session() as conn:
         conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
     return attachment
+
+
+
+def holder_registration(holder: str) -> str:
+    """'Maria Souza (9001)' -> '9001'."""
+    holder = (holder or "").strip()
+    return holder.rsplit(" (", 1)[1][:-1] if holder.endswith(")") and " (" in holder else ""
+
+
+def _cr_label(conn, hierarchy_id) -> str:
+    if not hierarchy_id:
+        return ""
+    node = conn.execute("SELECT code, name FROM hierarchy_nodes WHERE id = ?", (hierarchy_id,)).fetchone()
+    return " - ".join(x for x in (node["code"], node["name"]) if x) if node else ""
+
+
+def asset_links(asset: Dict[str, Any]) -> Dict[str, Any]:
+    """Tudo que está ligado a um item: pessoa, CR, aparelho/chip/linha e chamados."""
+    data = asset.get("custom_data") or {}
+    with db_session() as conn:
+        person = None
+        registration = holder_registration(asset.get("current_holder", ""))
+        if registration:
+            person = get_registered_user(conn, registration)
+            if person:
+                person["cr"] = _cr_label(conn, person.get("hierarchy_id"))
+        tickets = []
+        for row in conn.execute("""
+            SELECT t.id, t.external_ref, t.template_name_snapshot, t.status, t.current_phase_index, t.state_json, t.updated_at
+            FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+            WHERE ta.asset_id = ? ORDER BY t.id DESC
+        """, (asset["id"],)):
+            phases = json.loads(row["state_json"] or "{}").get("phases", [])
+            idx = int(row["current_phase_index"] or 0)
+            tickets.append({"id": row["id"], "external_ref": row["external_ref"], "name": row["template_name_snapshot"],
+                            "status": row["status"], "updated_at": row["updated_at"],
+                            "step": phases[idx]["title"] if 0 <= idx < len(phases) else ""})
+        device, chips = None, []
+        if "iccid" in data:
+            if data.get("aparelho_vinculado"):
+                device = conn.execute("SELECT id, tag_code, display_name, custom_data FROM assets WHERE tag_code = ?",
+                                      (data["aparelho_vinculado"],)).fetchone()
+                device = dict(device) if device else None
+        else:
+            chips = [dict(r) for r in conn.execute("""
+                SELECT id, tag_code, display_name, json_extract(custom_data, '$.numero_linha') AS line
+                FROM assets WHERE json_valid(custom_data) AND json_extract(custom_data, '$.aparelho_vinculado') = ?
+            """, (asset["tag_code"],))]
+    line = data.get("numero_linha") or data.get("linha_vinculada") or next((c["line"] for c in chips if c["line"]), "")
+    return {"person": person, "tickets": tickets,
+            "open_ticket": next((t for t in tickets if t["status"] in ("em_andamento", "pausado")), None),
+            "device": device, "chips": chips, "line": line}

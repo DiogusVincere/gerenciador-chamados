@@ -83,6 +83,9 @@ def execute_phase_rules(
         movement_note = (rule.get("movement_note") or f"Atualizado via Chamado #{external_ref}").strip()
 
         is_delivery = movement_type.casefold() == "entrega"
+        # Transferência: o item muda de dono (de quem está com ele para o destinatário)
+        is_transfer = movement_type.casefold() in ("transferência", "transferencia")
+        uses_recipient = is_delivery or is_transfer
         if is_delivery and not any(
             target_role == "ALL" or (asset["asset_role"] or "Principal").strip().casefold() == target_role.casefold()
             for asset in linked_rows
@@ -130,17 +133,17 @@ def execute_phase_rules(
             else:
                 new_holder = old_holder
 
-            registration = (item_recipients or {}).get(str(asset_id)) if is_delivery else None
+            registration = (item_recipients or {}).get(str(asset_id)) if uses_recipient else None
             recipient = get_registered_user(conn, registration) if registration else None
             if registration and not recipient:
                 raise ValueError(f"Selecione novamente o destinatário de {asset_row['tag_code']}.")
             if recipient:
                 new_holder = recipient["holder"]
-            if is_delivery and not new_holder:
+            if uses_recipient and not new_holder:
                 raise ValueError(f"Selecione quem recebe o item {asset_row['tag_code']}.")
             validate_single_phone_holder(conn, asset_id, new_holder)
 
-            if old_holder and new_holder and old_holder != new_holder:
+            if old_holder and new_holder and old_holder != new_holder and not is_transfer:
                 raise ValueError(
                     f"O ativo {asset_row['tag_code']} já está com {old_holder}. "
                     "Registre a devolução antes de entregá-lo a outro usuário."

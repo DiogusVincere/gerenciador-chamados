@@ -192,6 +192,7 @@ def init_db() -> None:
         _install_delivery_models(conn)
         _install_item_delivery_model(conn)
         _install_kit_shipping_model(conn)
+        _install_asset_flows(conn)
 
 
 def _seed_initial_data(conn: sqlite3.Connection) -> None:
@@ -1246,5 +1247,229 @@ def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
                 INSERT INTO ticket_templates
                 (slug, name, category, description, icon, structure_json, is_active, sort_order, created_at, updated_at)
                 VALUES (?, ?, 'Telefonia & Internet', ?, 'smartphone', ?, 1, ?, ?, ?)
+            """, (slug, name, description, body, order, ts, ts))
+    conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (marker, ts))
+
+
+def _install_asset_flows(conn: sqlite3.Connection) -> None:
+    """Gestão de itens que já estão com alguém (Manual Sapore 4.2, 5.1, 5.2 e 5.3):
+    transferência, devolução, perda/roubo/furto, danificado e desligamento.
+    Estes roteiros usam "asset_source": "holder" (itens com pessoa, não do estoque)."""
+    marker = "fluxos_gestao_ativos_v1"
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (marker,)).fetchone():
+        return
+    ts = now_iso()
+    types = ("celular-corporativo", "chip-sim-linha", "modem-roteador")
+
+    # Situações novas nos tipos de item
+    extra_statuses = [
+        {"key": "pendente_recolhimento", "label": "Pendente de recolhimento", "color": "purple", "is_default": False},
+        {"key": "danificado", "label": "Quebrado / Danificado", "color": "amber", "is_default": False},
+        {"key": "perdido_roubado", "label": "Perdido / Roubado", "color": "rose", "is_default": False},
+    ]
+    for slug in types:
+        row = conn.execute("SELECT statuses_schema FROM entity_types WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            continue
+        statuses = json.loads(row["statuses_schema"] or "[]")
+        keys = {status["key"] for status in statuses}
+        statuses += [status for status in extra_statuses if status["key"] not in keys]
+        conn.execute("UPDATE entity_types SET statuses_schema = ?, updated_at = ? WHERE slug = ?",
+                     (json.dumps(statuses, ensure_ascii=False), ts, slug))
+
+    def task(key, label, tip="", required=True):
+        return {"id": key, "label": label, "required": required, "tip": tip}
+
+    def person(key, label):
+        return {"key": key, "label": label, "field_type": "person", "required": True}
+
+    def rule(rule_id, status, movement, note, *, clear=False):
+        item = {"id": rule_id, "trigger": "on_phase_complete", "target_asset_role": "ALL",
+                "action_type": "update_asset", "set_status": status, "movement_type": movement,
+                "movement_note": note}
+        if clear:
+            item["set_holder_from_field"] = "__CLEAR__"
+        return item
+
+    base = {"expected_asset_roles": ["Principal"], "allowed_asset_types": list(types),
+            "required_asset_types": [], "asset_source": "holder"}
+
+    transfer = {**base, "require_item_recipients": True, "phases": [
+        {
+            "id": "coletando_informacoes", "title": "Coletando informações",
+            "description": "Quem recebe os itens e quais itens mudam de dono.",
+            "help_text": ("Peça nome completo, cargo, CR, matrícula e e-mail do novo responsável e valide. "
+                          "Uma linha ou aparelho tem um único usuário."),
+            "requires_items": True,
+            "tasks": [
+                task("pedido", "Pedido no chamado (Qualitor)"),
+                task("dados_novo", "Dados do novo responsável validados", "Nome completo, cargo, CR, matrícula e e-mail."),
+                task("itens_conferidos", "Itens que vão mudar de dono conferidos"),
+            ],
+            "fields": [person("novo_responsavel", "Novo responsável")],
+            "rules": [],
+        },
+        {
+            "id": "atualizando_sistemas", "title": "Atualizando sistemas",
+            "description": "SGTC, termos e Navita. Ao concluir, os itens passam para o novo responsável.",
+            "tasks": [
+                task("sgtc", "SGTC: remover o vínculo do antigo e vincular o novo",
+                     "Com CR, nº do chamado e data nas observações."),
+                task("termo_devolucao", "Termo de devolução do antigo responsável anexado"),
+                task("termo_responsabilidade", "Termo de responsabilidade do novo emitido no SGTC"),
+                task("navita", "Navita: renomear com o nome do novo usuário e mover para o grupo do cargo",
+                     "Só para celular.", required=False),
+                task("confirmado", "Confirmado no chamado (Qualitor)"),
+            ],
+            "fields": [],
+            "rules": [rule("transferir", "em_uso", "Transferência", "Responsabilidade transferida.")],
+        },
+    ]}
+
+    giveback = {**base, "phases": [
+        {
+            "id": "coletando_informacoes", "title": "Coletando informações",
+            "description": "Quem devolve e o que volta para a sede.",
+            "help_text": ("Primeiro pergunte: vai para outro colaborador ou volta à sede? "
+                          "Outro colaborador: use Transferência. Sede: siga aqui."),
+            "requires_items": True,
+            "tasks": [
+                task("destino_sede", "Confirmado que volta para a sede"),
+                task("sgtc", "SGTC: desvincular e marcar Pendente de Recolhimento"),
+                task("endereco_sede", "Endereço da sede informado ao usuário"),
+            ],
+            "fields": [person("quem_devolve", "Quem devolve")],
+            "rules": [rule("aguardar", "pendente_recolhimento", "Devolução",
+                           "Desvinculado; aguardando recolhimento na sede.", clear=True)],
+        },
+        {
+            "id": "aguardando_recolhimento", "title": "Aguardando recolhimento",
+            "description": "Acompanhe até o item entrar no estoque.",
+            "tasks": [
+                task("chegou", "Item chegou na sede"),
+                task("testado", "Item testado", "Com defeito? Depois de concluir, abra \"Danificado\" na ficha do item."),
+                task("termo_devolucao", "Termo de devolução anexado"),
+                task("navita", "Navita: aparelho em \"Aparelho em Estoque\"", "Só para celular.", required=False),
+            ],
+            "fields": [],
+            "rules": [rule("estoque", "disponivel", "Devolução", "Recebido e de volta ao estoque.", clear=True)],
+        },
+    ]}
+
+    lost = {**base, "phases": [
+        {
+            "id": "coletando_informacoes", "title": "Coletando informações",
+            "description": "O que aconteceu, com quem e quando.",
+            "help_text": ("Reposição de aparelho por perda, roubo ou furto exige SC assinada pelo diretor + SCI "
+                          "(Diretor, Gerente ou Supervisor Regional) ou e-mail do Júnior Feltrin."),
+            "requires_items": True,
+            "tasks": [
+                task("bo", "Boletim de ocorrência anexado (roubo ou furto)", required=False),
+                task("aprovacao", "Aprovação para reposição anexada (se for repor)", required=False),
+            ],
+            "fields": [
+                person("quem_estava", "Quem estava com o item"),
+                {"key": "ocorrencia", "label": "O que aconteceu", "field_type": "select", "required": True,
+                 "options": ["Perda", "Roubo", "Furto"]},
+                {"key": "data_ocorrencia", "label": "Data", "field_type": "date", "required": True},
+                {"key": "numero_bo", "label": "Nº do B.O.", "field_type": "text", "required": False},
+            ],
+            "rules": [],
+        },
+        {
+            "id": "bloqueios", "title": "Bloqueios",
+            "description": "Proteger os dados e a linha. Ao concluir, o item fica Perdido / Roubado.",
+            "tasks": [
+                task("navita", "Navita: bloquear o aparelho", "Só para celular.", required=False),
+                task("linha", "Vivo Gestão: bloquear a linha", "A linha pode voltar num chip virgem (Troca de chip)."),
+                task("sgtc", "SGTC: remover o vínculo e marcar Perdido / Roubado"),
+                task("avisado", "Usuário e gestor avisados"),
+                task("reposicao", "Precisa repor? Abrir \"Entrega de aparelho + chip\" com motivo Perda, roubo ou furto",
+                     required=False),
+            ],
+            "fields": [],
+            "rules": [rule("perdido", "perdido_roubado", "Baixa", "Perda, roubo ou furto registrado.", clear=True)],
+        },
+    ]}
+
+    damaged = {**base, "phases": [
+        {
+            "id": "coletando_informacoes", "title": "Coletando informações",
+            "description": "Celular quebrado é incidente: nada de guardar no armário para ver depois.",
+            "help_text": "Confirme nome completo e CR de quem entrega o aparelho e peça a abertura de chamado.",
+            "requires_items": True,
+            "tasks": [task("chamado", "Chamado aberto no Qualitor")],
+            "fields": [person("quem_entrega", "Quem entrega o aparelho")],
+            "rules": [],
+        },
+        {
+            "id": "avaliacao", "title": "Avaliação",
+            "description": "Teste, garantia e registro da avaria. Ao concluir, o item fica Quebrado / Danificado.",
+            "help_text": ("Mau uso na região de Campinas: oriente levar à autorizada Samsung mais próxima e acompanhe. "
+                          "A cobrança do conserto é definida depois do orçamento."),
+            "tasks": [
+                task("teste", "Testar o aparelho e verificar mau uso"),
+                task("garantia", "Conferir a garantia pela NF no SGTC"),
+                task("fotos", "Fotografar a avaria e anexar no SGTC"),
+                task("sgtc_status", "SGTC: status Quebrado / Danificado"),
+                task("planilha", "Registrar na planilha de avarias",
+                     "Equipamento, usuário, CR, data, IMEI, marca e modelo."),
+                task("email", "E-mail aos envolvidos"),
+                task("separado", "Separado para orçamento ou conserto"),
+            ],
+            "fields": [{"key": "diagnostico", "label": "Diagnóstico", "field_type": "select", "required": True,
+                        "options": ["Defeito (garantia)", "Mau uso", "Sem defeito"]}],
+            "rules": [rule("avaria", "danificado", "Manutenção", "Avaria registrada.", clear=True)],
+        },
+    ]}
+
+    dismissal = {**base, "phases": [
+        {
+            "id": "coletando_informacoes", "title": "Coletando informações",
+            "description": "Destino dos itens de quem foi desligado.",
+            "help_text": ("Pergunte ao gestor o destino do aparelho e oriente-o a abrir chamado com os dados do novo "
+                          "responsável e o CR de destino. Se vai para outro colaborador, use Transferência."),
+            "requires_items": True,
+            "tasks": [task("gestor", "Destino confirmado com o gestor")],
+            "fields": [person("desligado", "Colaborador desligado")],
+            "rules": [],
+        },
+        {
+            "id": "bloqueios", "title": "Bloqueios",
+            "description": "Ao concluir, os itens ficam Pendente de recolhimento.",
+            "tasks": [
+                task("navita", "Navita: bloquear o aparelho", required=False),
+                task("linha", "Vivo Gestão: bloquear a linha e mudar o CR da linha para 1601"),
+                task("sgtc", "SGTC: desvincular o aparelho e mudar o status para Estoque"),
+            ],
+            "fields": [],
+            "rules": [rule("desvincular", "pendente_recolhimento", "Devolução",
+                           "Desligamento: desvinculado, aguardando recolhimento.", clear=True)],
+        },
+        {
+            "id": "aguardando_recolhimento", "title": "Aguardando recolhimento",
+            "tasks": [task("chegou", "Itens chegaram na sede"), task("testado", "Itens testados")],
+            "fields": [],
+            "rules": [rule("estoque", "disponivel", "Devolução", "Recebido e de volta ao estoque.", clear=True)],
+        },
+    ]}
+
+    flows = [
+        ("transferencia-ativo", "Transferência para outro colaborador", "O item muda de dono: SGTC, termos e Navita.", transfer),
+        ("devolucao-ativo", "Devolução para a sede", "Desvincula, aguarda o recolhimento e volta ao estoque.", giveback),
+        ("perda-roubo-ativo", "Perda, roubo ou furto", "Bloqueios de aparelho e linha e baixa do item.", lost),
+        ("danificado-ativo", "Aparelho danificado", "Teste, garantia, fotos e planilha de avarias.", damaged),
+        ("desligamento-colaborador", "Desligamento de colaborador", "Bloqueios e recolhimento dos itens.", dismissal),
+    ]
+    for order, (slug, name, description, structure) in enumerate(flows, start=10):
+        body = json.dumps(structure, ensure_ascii=False)
+        if conn.execute("SELECT 1 FROM ticket_templates WHERE slug = ?", (slug,)).fetchone():
+            conn.execute("UPDATE ticket_templates SET name = ?, description = ?, structure_json = ?, updated_at = ? "
+                         "WHERE slug = ?", (name, description, body, ts, slug))
+        else:
+            conn.execute("""
+                INSERT INTO ticket_templates
+                (slug, name, category, description, icon, structure_json, is_active, sort_order, created_at, updated_at)
+                VALUES (?, ?, 'Gestão de itens', ?, 'arrows', ?, 1, ?, ?, ?)
             """, (slug, name, description, body, order, ts, ts))
     conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, 'true', ?)", (marker, ts))

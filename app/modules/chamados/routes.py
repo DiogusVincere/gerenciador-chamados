@@ -20,17 +20,9 @@ TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
-def _formatar_fone(value) -> str:
-    """19998765432 -> (19) 99876-5432; deixa como está o que não reconhecer."""
-    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
-    if len(digits) == 11:
-        return f"({digits[:2]}) {digits[2:7]}-{digits[7:]}"
-    if len(digits) == 10:
-        return f"({digits[:2]}) {digits[2:6]}-{digits[6:]}"
-    return str(value or "")
+from app.filters import registrar as _registrar_filtros  # noqa: E402
 
-
-templates.env.filters["fone"] = _formatar_fone
+_registrar_filtros(templates)
 
 
 def _base_context(request: Request, **extra):
@@ -245,6 +237,17 @@ def executar_chamado_detail(
 
     # Busca de ativos para o modal/seletor de vínculo múltiplo
     available, unavailable = ativos_service.stock_for_ticket(asset_q, service.accepted_asset_types(ticket["state"]))
+    if ticket.get("holder_flow"):
+        # Roteiros de gestão: mostra os itens que estão com a pessoa (ou o que for buscado)
+        person = ticket.get("kit_person")
+        term = asset_q or (person["name"] if person else "")
+        found = ativos_service.list_assets(per_page=50, search=term, include_reservation=True)["items"] if term else []
+        if person and not asset_q:
+            names = {person["holder"], *person.get("previous_holders", [])}
+            found = [item for item in found if item["current_holder"] in names]
+        linked_ids = {item["asset_id"] for item in ticket["linked_assets"]}
+        available = [item for item in found if not item.get("reserved_ticket_id") and item["id"] not in linked_ids]
+        unavailable = []
     chip_types = {t["slug"] for t in config_service.list_entity_types() if any(f["key"] == "iccid" for f in t["fields"])}
     available_chips = [item for item in ativos_service.stock_for_ticket(asset_q, [])[0] if item["type_slug"] in chip_types]
     users = ativos_service.list_users()

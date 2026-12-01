@@ -55,6 +55,7 @@ def _build_initial_state_from_template(template: Dict[str, Any]) -> Dict[str, An
         "required_asset_types": structure.get("required_asset_types", []),
         "allowed_asset_types": structure.get("allowed_asset_types", []),
         "require_item_recipients": structure.get("require_item_recipients", False),
+        "asset_source": structure.get("asset_source", "stock"),
         "item_recipients": {},
         "phases": phases_copy,
         "timeline": [
@@ -76,6 +77,16 @@ def kit_recipient(state) -> str:
                 if value:
                     return value
     return ""
+
+
+def _linkable_asset(conn, state, asset_id: int):
+    if state.get("asset_source") == "holder":
+        return conn.execute("""
+            SELECT a.tag_code, a.display_name FROM assets a WHERE a.id = ? AND NOT EXISTS (
+                SELECT 1 FROM ticket_assets ta JOIN tickets t ON t.id = ta.ticket_id
+                WHERE ta.asset_id = a.id AND t.status IN ('em_andamento', 'pausado'))
+        """, (asset_id,)).fetchone()
+    return get_available_asset(conn, asset_id, type_slugs=accepted_asset_types(state))
 
 
 def accepted_asset_types(structure):
@@ -437,6 +448,9 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
 
         kit = kit_recipient(st)
         d["kit_person"] = get_registered_user(conn, kit) if kit else None
+        d["kit_label"] = next((f["label"] for ph in st.get("phases", []) for f in ph.get("fields", [])
+                               if f.get("field_type") == "person"), "Responsável")
+        d["holder_flow"] = st.get("asset_source") == "holder"
         pairs = st.get("item_chip_device", {})
         for la in linked_assets:
             la["device_number"] = str(json.loads(la["custom_data"] or "{}").get("numero_aparelho") or "")
@@ -564,8 +578,8 @@ def create_ticket(
             if aid in seen:
                 continue
             seen.add(aid)
-            if not get_available_asset(conn, aid, type_slugs=accepted_asset_types(initial_state)):
-                raise ValueError("Um dos ativos selecionados não está disponível em estoque.")
+            if not _linkable_asset(conn, initial_state, aid):
+                raise ValueError("Um dos itens escolhidos não está disponível (estoque ou outro chamado aberto).")
             conn.execute(
                 """INSERT INTO ticket_assets (ticket_id, asset_id, asset_role, notes, created_at)
                    VALUES (?, ?, ?, '', ?)""",
@@ -597,9 +611,10 @@ def link_asset_to_ticket(
         if not ticket or ticket["status"] not in ("em_andamento", "pausado"):
             raise ValueError("Só é possível vincular ativos a chamados abertos.")
         state = json.loads(ticket["state_json"])
-        asset = get_available_asset(conn, asset_id, type_slugs=accepted_asset_types(state))
+        asset = _linkable_asset(conn, state, asset_id)
         if not asset:
-            raise ValueError("Esse ativo não está disponível em estoque para vínculo.")
+            raise ValueError("Esse item já está em outro chamado aberto." if state.get("asset_source") == "holder"
+                             else "Esse ativo não está disponível em estoque para vínculo.")
 
         conn.execute(
             """
@@ -1074,3 +1089,73 @@ def delete_ticket_attachment(ticket_id: int, attachment_id: int) -> Optional[Dic
     with db_session() as conn:
         conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
     return att
+
+
+
+# Pessoa já conhecida pelo roteiro: quem está com o item (não vale para "Novo responsável")
+_HOLDER_FIELDS = ("quem_devolve", "quem_estava", "quem_entrega", "desligado")
+
+
+def start_management_ticket(slug: str, external_ref: str, asset_ids: List[int], registration: str,
+                            technician: str) -> int:
+    """Abre um roteiro de gestão (transferência, devolução, perda...) já com os itens e a pessoa preenchidos."""
+    if not external_ref.strip():
+        raise ValueError("Informe o nº do chamado no Qualitor.")
+    template = next((t for t in modelos_service.list_ticket_templates() if t["slug"] == slug and t["is_active"]), None)
+    if not template:
+        raise ValueError("Roteiro não encontrado ou desativado.")
+    if not asset_ids:
+        raise ValueError("Nenhum item para este atendimento.")
+    ticket_id = create_ticket(template["id"], external_ref, "", "", None, "", technician,
+                              [{"asset_id": asset_id, "asset_role": "Principal"} for asset_id in asset_ids])
+    first = template["structure"]["phases"][0] if template["structure"].get("phases") else {}
+    field = next((f for f in first.get("fields", []) if f.get("key") in _HOLDER_FIELDS), None)
+    if field and registration:
+        save_phase_details(ticket_id, 0, {field["key"]: registration}, "")
+    return ticket_id
+
+
+def search_everything(term: str) -> Dict[str, Any]:
+    """Busca geral: pessoas, itens (Nº, IMEI, ICCID, linha, modelo) e chamados, já com os vínculos."""
+    from app.modules.ativos import service as ativos
+
+    term = (term or "").strip()
+    if not term:
+        return {"people": [], "items": [], "tickets": []}
+    folded = term.casefold()
+    digits = "".join(ch for ch in term if ch.isdigit())
+
+    people = []
+    for user in ativos.list_users():
+        haystack = " ".join(str(user.get(k) or "") for k in
+                            ("name", "registration", "cr_code", "cr_name", "role", "email", "address")).casefold()
+        if folded in haystack:
+            user["items"] = ativos.list_user_links(user["holder"], user["previous_holders"])["assets"]
+            people.append(user)
+    people = people[:15]
+
+    found = {}
+    for query in dict.fromkeys([term] + ([digits] if len(digits) >= 6 and digits != term else [])):
+        for item in ativos.list_assets(per_page=30, search=query, include_reservation=True)["items"]:
+            found.setdefault(item["id"], item)
+    items = list(found.values())[:30]
+
+    tickets = {t["id"]: t for t in list_tickets(search=term, per_page=20)["items"]}
+    with db_session() as conn:
+        extra_ids = set()
+        if items:
+            marks = ", ".join("?" for _ in items)
+            extra_ids |= {r["ticket_id"] for r in conn.execute(
+                f"SELECT DISTINCT ticket_id FROM ticket_assets WHERE asset_id IN ({marks})", [i["id"] for i in items])}
+        for person in people:
+            extra_ids |= {r["id"] for r in conn.execute(
+                "SELECT id FROM tickets WHERE state_json LIKE ? LIMIT 20", (f'%"{person["registration"]}"%',))}
+    for ticket_id in extra_ids - set(tickets):
+        ticket = get_ticket(ticket_id)
+        if ticket:
+            phases = ticket["state"].get("phases", [])
+            idx = int(ticket.get("current_phase_index") or 0)
+            ticket["current_phase_title"] = phases[idx]["title"] if 0 <= idx < len(phases) else ""
+            tickets[ticket_id] = ticket
+    ordered = sorted(tickets.values(), key=lambda t: (t["status"] not in ("em_andamento", "pausado"), -t["id"]))
+    return {"people": people, "items": items, "tickets": ordered[:20]}

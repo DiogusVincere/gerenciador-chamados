@@ -15,7 +15,7 @@
   <!-- Alpine.js (Local com fallback CDN) -->
   <script defer src="/static/vendor/alpine.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/alpinejs@3.14.0/dist/cdn.min.js'"></script>
 
-  <link rel="stylesheet" href="/static/css/custom.css?v=9" />
+  <link rel="stylesheet" href="/static/css/custom.css?v=10" />
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col antialiased" x-data="{ mobileMenuOpen: false }">
   <a href="#conteudo-principal" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-white focus:text-slate-900">Ir para o conteúdo</a>
@@ -49,6 +49,13 @@
           <a href="/ativos/usuarios" class="px-3 py-2 rounded-xl text-sm font-semibold transition {{ 'bg-blue-600 text-white shadow-sm' if request.url.path == '/ativos/usuarios' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">Pessoas</a>
         </nav>
 
+        <!-- Busca geral: pessoas, itens, linhas e chamados (atalho: tecla /) -->
+        <form action="/buscar" method="get" class="hidden min-w-0 flex-1 md:block md:max-w-sm">
+          <input id="busca-geral" type="search" name="q" value="{{ q if request.url.path == '/buscar' else '' }}" autocomplete="off"
+                 placeholder="Buscar pessoa, item, linha, chamado…  /"
+                 class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white placeholder-slate-400 focus:border-blue-400 focus:outline-none" />
+        </form>
+
         <!-- Botão Rápido + Seletor de Técnico da Equipe + Botão Menu Mobile -->
         <div class="app-header-actions flex items-center gap-2">
           <form action="/configuracao/tecnico-atual" method="post" class="app-technician flex items-center bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1">
@@ -80,6 +87,7 @@
 
     <!-- Menu Mobile -->
     <div x-show="mobileMenuOpen" x-transition class="app-mobile-menu bg-slate-800 border-t border-slate-700 px-4 pt-2 pb-4 space-y-1 max-h-[70vh] overflow-y-auto">
+      <a href="/buscar" class="block px-3 py-2 rounded-lg text-sm font-medium text-slate-200 hover:bg-slate-700">🔎 Buscar</a>
       <a href="/chamados" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'chamados' else 'text-slate-200 hover:bg-slate-700' }}">Chamados</a>
       <a href="/ativos" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if active_nav == 'ativos' and request.url.path != '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-700' }}">Estoque</a>
       <a href="/ativos/usuarios" class="block px-3 py-2 rounded-lg text-sm font-medium {{ 'bg-blue-600 text-white' if request.url.path == '/ativos/usuarios' else 'text-slate-200 hover:bg-slate-700' }}">Pessoas</a>
@@ -122,6 +130,6 @@
   <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
 
-  <script src="/static/js/app.js?v=9"></script>
+  <script src="/static/js/app.js?v=10"></script>
 </body>
 </html>
