@@ -359,3 +359,16 @@
 - Nova marcação de etapa `closing_text` (texto padrão + botão Copiar). As etiquetas ganharam a de endereçamento, e a etiqueta de senha só aparece em roteiros que têm senha.
 - Segurança: senhas de modem e PIN padrão não ficam no código nem no Git, ficam com o time de Telecom. Um teste garante isso.
 - Testes: 19 passaram.
+
+### Roteiros de chip e passos do FWA (imagens interpretadas)
+
+- A migração `roteiros_sapore_v3` cria dois roteiros e atualiza os existentes:
+  - **Envio de chip** (Manual, seção 7) tem 4 etapas:
+    1. **Coletando informações**: chamado no Qualitor, validação, uso (celular, totem ou modem), operadora (Vivo padrão; Claro só com o Laércio), origem da linha e responsável.
+    2. **Preparando chip**: linha de estoque e chip virgem, Claro (opcional, com pausa), bloqueio no MVE e no Vivo Gestão, ativação e planilha SIM.
+    3. **Preparando envio**: SGTC, termo, endereço confirmado, etiquetas, Malote e NF se for junto com outro item.
+    4. **Enviado**: texto "O chip foi enviado…".
+  - **Troca de chip danificado** tem 4 etapas: foto e linha do chip danificado; chip virgem com a linha ativada; envio por SEDEX com registro no Qualitor; e na última, além do recebimento, o descarte do chip antigo.
+- Modem FWA (5G CPE 5s), lido das imagens do passo a passo: login em 192.168.8.1, "5 GHz preferencial" ligado, rede renomeada para Sapore (a rede 5 GHz vira Sapore_5G), senha padrão nas duas redes, Avançar e tela Início com VIVO 5G/4G e dois ✓. Foi criada a tarefa "Modem conectado".
+- O texto do documento do FWA diz para manter o nome da rede, mas a imagem e o manual (6.3) mostram a rede "Sapore". Foi seguida a imagem.
+- Testes: 20 passaram. Um teste garante que nenhum roteiro contém senha.

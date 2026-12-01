@@ -845,7 +845,7 @@ def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
     """Roteiros reais da equipe (Manual Sapore, 26/11/2026): entrega de aparelho + chip e envio de modem.
     Cada etapa é também a situação do chamado. Senhas de modem e PIN padrão NÃO ficam aqui
     (este arquivo vai para o Git): ficam com o time de Telecom."""
-    marker = "roteiros_sapore_v2"
+    marker = "roteiros_sapore_v3"
     if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (marker,)).fetchone():
         return
     ts = now_iso()
@@ -1056,12 +1056,21 @@ def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
                 "help_text": ("Vivo Box: 192.168.1.1, cabo na 1ª porta, aba WiFi com SSID \"Sapore\" + senha padrão; "
                               "em System › Connect Reset desabilite. "
                               "Claro Box ZTE MF293N: 192.168.0.1, cabo na LAN 1, login embaixo do modem (só 4 tentativas). "
-                              "FWA Vivo Huawei: http://192.168.8.1 no Edge ou Chrome, cabo direto no PC; "
-                              "mantenha o nome da rede e troque só a senha. Senhas com o time de Telecom."),
+                              "FWA Vivo Huawei (5G CPE 5s): chip no modem, cabo de rede direto no PC/notebook, "
+                              "abra http://192.168.8.1 no Edge ou Chrome e entre com a senha de administrador. "
+                              "Na tela \"Configure o nome e a senha do Wi-Fi\": deixe \"5 GHz preferencial\" ligado, "
+                              "troque o nome da rede (vem algo como H153-381_40FC) para Sapore (a rede 5 GHz vira "
+                              "Sapore_5G sozinha) e coloque a senha padrão, que vale para as duas redes. Clique em Avançar. "
+                              "Pronto quando a tela Início mostrar VIVO com sinal 5G/4G e os dois ✓ verdes. "
+                              "Senhas com o time de Telecom."),
                 "tasks": [
                     task("chip_no_modem", "Colocar o chip no modem"),
-                    task("acessar_modem", "Acessar a página do modem como administrador"),
-                    task("wifi", "Rede Wi-Fi \"Sapore\" com a senha padrão"),
+                    task("acessar_modem", "Acessar a página do modem como administrador",
+                         "Cabo de rede direto no PC. Vivo Box 192.168.1.1 · Claro 192.168.0.1 · FWA 192.168.8.1."),
+                    task("wifi", "Rede Wi-Fi \"Sapore\" com a senha padrão",
+                         "No FWA: 5 GHz preferencial ligado; a rede 5 GHz fica Sapore_5G. Depois clique em Avançar."),
+                    task("conectado", "Modem conectado",
+                         "FWA: tela Início com VIVO 5G/4G e os dois ✓ verdes (internet e Wi-Fi 2.4/5 GHz)."),
                     task("testar_velocidade", "Testar a velocidade"),
                     task("na_caixa", "Colocar tudo dentro da caixa"),
                 ],
@@ -1074,7 +1083,150 @@ def _install_kit_shipping_model(conn: sqlite3.Connection) -> None:
         ],
     }
 
+    def chip_phase(extra_tasks, extra_fields=None):
+        return {
+            "id": "preparando_chip",
+            "title": "Preparando chip",
+            "description": "Chip virgem com a linha ativa e conferida.",
+            "help_text": ("Em Aparelhos e chips: escolha o chip virgem pelo ICCID e, dentro dele, a linha. "
+                          "Chip virgem fica só no estoque da Telegestão; não pode ficar chip virgem nas filiais."),
+            "requires_items": True,
+            "tasks": extra_tasks + [
+                task("linha_desbloqueada", "Linha sem bloqueio no MVE e no Vivo Gestão"),
+                task("ativar_linha", "Ativar a linha no chip pelo MVE e conferir"),
+                task("planilha_chips", "Atualizar a planilha de chips (coluna SIM)"),
+            ],
+            "fields": extra_fields or [],
+            "rules": [],
+        }
+
+    def chip_sending(extra_tasks, shipping_tip):
+        return {
+            "id": "preparando_envio",
+            "title": "Preparando envio",
+            "description": "Registre no SGTC, confirme o endereço, etiquete e entregue ao Malote.",
+            "help_text": ("Endereço ainda não confirmado? Pause o chamado com a observação "
+                          "\"Aguardando confirmação de endereço para envio do chip\"."),
+            "show_labels": True,
+            "tasks": extra_tasks + [
+                task("endereco_confirmado", "Endereço e quem recebe confirmados"),
+                task("etiquetas", "Colar as etiquetas", "Pacotinho do chip com a linha e o CR."),
+                task("malote", "Entregue ao Malote para postagem", shipping_tip),
+                task("nf_se_junto", "Se vai junto com celular ou modem: NF de simples remessa", required=False),
+            ],
+            "fields": [],
+            "rules": [],
+        }
+
+    chip_closing = closing.format(item="O chip")
+    sent = {
+        "id": "enviado",
+        "title": "Enviado",
+        "description": "O chamado só termina aqui quando o chip chega em quem recebe.",
+        "closing_text": chip_closing,
+        "tasks": [
+            task("registrado_qualitor", "Registrar no Qualitor a linha, o chip, o termo e a data de envio"),
+            task("encerrado_qualitor", "Encerrar o chamado com o texto padrão", "Use o botão Copiar texto padrão."),
+            task("recebido", "Recebido pelo responsável", "Confira no rastreio ou com a pessoa."),
+        ],
+        "fields": [
+            {"key": "codigo_rastreio", "label": "Código de rastreio", "field_type": "text", "required": False,
+             "placeholder": "Ex.: AB123456789BR"},
+            {"key": "data_recebimento", "label": "Data em que chegou", "field_type": "date", "required": False},
+        ],
+        "rules": [{
+            "id": "entrega_chip", "trigger": "on_phase_complete", "target_asset_role": "ALL",
+            "action_type": "update_asset", "set_status": "em_uso", "movement_type": "Entrega",
+            "movement_note": "Chip recebido pelo responsável (envio pelos Correios).",
+        }],
+    }
+
+    chip_send = {
+        "expected_asset_roles": ["Principal"],
+        "required_asset_types": [sim_type],
+        "allowed_asset_types": [sim_type],
+        "require_item_recipients": True,
+        "phases": [
+            person_phase(
+                [
+                    task("chamado_garantido", "Chamado aberto no Qualitor",
+                         "Pedido veio por Teams, telefone ou e-mail? Abra em nome do usuário: TI › TELEFONIA / INTERNET."),
+                    task("validado", "Pedido validado",
+                         "Já existe linha? Por que precisa de outra? Chip junto com celular segue a aprovação do "
+                         "celular; inauguração usa o memorando; fora da regra, Laércio."),
+                ],
+                [
+                    {"key": "uso_chip", "label": "Para que é o chip", "field_type": "select", "required": True,
+                     "options": ["Celular corporativo", "Totem", "Modem"]},
+                    {"key": "operadora", "label": "Operadora", "field_type": "select", "required": True,
+                     "options": ["Vivo (padrão)", "Claro (só com autorização do Laércio)"]},
+                    {"key": "linha_origem", "label": "Linha", "field_type": "select", "required": True,
+                     "options": ["Linha de estoque (CR 1601) em chip virgem", "Usuário já tem linha: usar a atual"]},
+                ],
+                "Vivo é a operadora com contrato e é o padrão. Outra operadora é exceção e precisa de autorização do Laércio.",
+            ),
+            chip_phase([
+                task("separar", "Separar a linha de estoque (CR 1601) e um chip virgem",
+                     "Usuário já tem linha? Use a linha atual."),
+                task("claro", "Claro: pedir o chip e aguardar a chegada",
+                     "Pause o chamado com a observação \"Aguardando chegada do chip da Claro\". "
+                     "Se vai com aparelho, o aparelho só sai quando o chip chegar.", required=False),
+            ]),
+            chip_sending([
+                task("sgtc_vinculo", "SGTC: tirar a linha do ESTOQUE TI e vincular ao responsável",
+                     "Com CR, nº do chamado e data."),
+                task("termo", "SGTC: emitir o termo (linha e chip)",
+                     "Pode enviar sem esperar a assinatura, mas acompanhe."),
+            ], "Etiqueta padrão e Malote (malote.campinas@sapore.com.br)."),
+            sent,
+        ],
+    }
+
+    chip_swap = {
+        "expected_asset_roles": ["Principal"],
+        "required_asset_types": [sim_type],
+        "allowed_asset_types": [sim_type],
+        "require_item_recipients": True,
+        "phases": [
+            person_phase(
+                [
+                    task("fotos", "Foto do chip danificado recebida",
+                         "Procure o número do chip na planilha (coluna SIM) para achar a linha."),
+                ],
+                [
+                    {"key": "linha_danificada", "label": "Linha do chip danificado", "field_type": "text",
+                     "required": True, "placeholder": "(11) 90000-0000"},
+                ],
+                "Peça ao solicitante o endereço completo de entrega.",
+            ),
+            chip_phase([
+                task("chip_virgem", "Separar um chip virgem"),
+            ]),
+            {
+                "id": "preparando_envio",
+                "title": "Preparando envio",
+                "description": "Envelope por SEDEX e registro no Qualitor.",
+                "show_labels": True,
+                "tasks": [
+                    task("sgtc", "SGTC: atualizar o chip da linha"),
+                    task("etiquetas", "Colar as etiquetas", "Pacotinho do chip com a linha e o CR."),
+                    task("sedex", "Enviar o chip em envelope por SEDEX"),
+                    task("registro_envio", "Registrar no Qualitor as informações do envio"),
+                ],
+                "fields": [],
+                "rules": [],
+            },
+            {**sent, "tasks": sent["tasks"] + [
+                task("descarte", "Chip antigo descartado", "O chip danificado é descartado."),
+            ]},
+        ],
+    }
+
     models = [
+        ("envio-chip", "Envio de chip",
+         "Chip com linha para celular, totem ou modem, enviado pelos Correios.", chip_send, -8),
+        ("troca-chip-danificado", "Troca de chip danificado",
+         "Linha do chip danificado ativada num chip virgem e enviada por SEDEX.", chip_swap, -7),
         ("kit-aparelho-chip-envio", "Entrega de aparelho + chip",
          "Da aprovação até o celular chegar em quem recebe, com envio pelos Correios.", kit, -10),
         ("envio-modem-roteador", "Envio de modem / roteador",
