@@ -70,8 +70,10 @@ def chamados_index(
     q: str = "",
     template_id: int | Literal[""] | None = None,
     page: int = 1,
+    meus: bool = False,
 ):
     template_id = None if template_id == '' else template_id
+    tech = _base_context(request)["current_technician"]
     settings = config_service.get_all_settings()
     result = service.list_tickets(
         status_filter=status,
@@ -79,6 +81,7 @@ def chamados_index(
         template_id=template_id,
         page=page,
         per_page=int(settings.get("items_per_page", 25)),
+        technician=tech if meus else "",
     )
     templates_list = modelos_service.list_ticket_templates()
 
@@ -92,6 +95,7 @@ def chamados_index(
             selected_status=status,
             selected_template=template_id,
             q=q,
+            meus=meus,
         ),
     )
 

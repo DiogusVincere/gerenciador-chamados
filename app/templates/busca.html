@@ -2,30 +2,93 @@
 {% block content %}
 {% set badge = {'emerald': 'bg-emerald-50 text-emerald-700', 'blue': 'bg-blue-50 text-blue-700', 'amber': 'bg-amber-50 text-amber-800',
                  'rose': 'bg-rose-50 text-rose-700', 'purple': 'bg-purple-50 text-purple-700'} %}
-{% set total = results.people|length + results['items']|length + results.tickets|length %}
+{% set placeholders = {'tudo': 'Nome, matrícula, Nº, IMEI, ICCID, linha, CR ou nº do chamado', 'pessoas': 'Nome, matrícula, cargo, e-mail ou CR',
+                       'itens': 'Nº, IMEI, ICCID, modelo ou pessoa', 'linha': 'Número da linha (só os dígitos já basta)', 'iccid': 'ICCID (ou parte dele)',
+                       'imei': 'IMEI (ou os últimos dígitos)', 'numero': 'Nº do aparelho, ex.: 93', 'cr': 'Código ou nome do CR', 'chamados': 'Nº do chamado ou tipo'} %}
+{% set r = results %}
+{% set total = r.people|length + r['items']|length + r.tickets|length + r.crs|length + r.lines|length %}
+
+{% macro item_row(a) %}
+  {% set data = a.custom_data if a.custom_data is mapping else {} %}
+  {% set line = data.get('numero_linha') or data.get('linha_vinculada') %}
+  <a href="/ativos/{{ a.id }}" class="grid gap-x-4 gap-y-1 px-4 py-3 hover:bg-slate-50 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] sm:items-center">
+    <span class="min-w-0">
+      <span class="block truncate font-semibold text-slate-900">{% if data.get('numero_aparelho') %}<span class="mr-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white">Nº {{ data.numero_aparelho }}</span>{% endif %}{{ a.display_name }}</span>
+      <span class="block truncate font-mono text-xs text-slate-500">{{ a.type_name }} · {{ a.tag_code }}{% if line %} · ☎ {{ line | fone }}{% endif %}{% if data.get('aparelho_vinculado') %} · no aparelho {{ data.aparelho_vinculado }}{% endif %}</span>
+    </span>
+    <span class="min-w-0 text-sm text-slate-600">
+      <span class="block truncate">{{ a.current_holder or 'No estoque' }}</span>
+      {% if a.hierarchy_name %}<span class="block truncate text-xs text-slate-400">CR {{ a.hierarchy_name }}</span>{% endif %}
+      {% if a.reserved_ticket_id %}<span class="block text-xs font-semibold text-blue-700">Em atendimento</span>{% endif %}
+    </span>
+    <span class="justify-self-start rounded-full px-2.5 py-1 text-xs font-semibold sm:justify-self-end {{ badge.get(a.status_color, 'bg-slate-100 text-slate-600') }}">{{ a.status_label }}</span>
+  </a>
+{% endmacro %}
+
 <div class="mx-auto max-w-5xl space-y-5">
-  <form method="get" action="/buscar">
-    <input type="search" name="q" value="{{ q }}" autofocus aria-label="Buscar"
-           placeholder="🔎 Nome, matrícula, Nº do aparelho, IMEI, ICCID, linha, CR ou nº do chamado"
-           class="block w-full rounded-2xl border border-slate-300 bg-white px-5 py-4 text-lg shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-100" />
+  <form method="get" action="/buscar" class="space-y-3" x-data="{ text: {{ q | tojson | forceescape }} }">
+    <div class="relative">
+      <textarea name="q" x-model="text" rows="1" autofocus aria-label="Buscar"
+                x-effect="$el.rows = Math.min(8, Math.max(1, (text.match(/\n/g) || []).length + 1))"
+                @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $el.form.submit(); }"
+                placeholder="🔎 {{ placeholders.get(em, placeholders.tudo) }}"
+                class="block w-full resize-none rounded-2xl border border-slate-300 bg-white px-5 py-4 pr-28 text-lg shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-100"></textarea>
+      <button class="absolute right-3 top-3 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Buscar</button>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5">
+      {% for key, label in scopes %}
+      <label class="cursor-pointer">
+        <input type="radio" name="em" value="{{ key }}" class="peer sr-only" {% if em == key %}checked{% endif %} onchange="this.form.submit()" />
+        <span class="inline-block rounded-full border px-3 py-1.5 text-sm font-semibold transition
+                     {{ 'border-slate-900 bg-slate-900 text-white' if em == key else 'border-slate-200 bg-white text-slate-600 hover:border-slate-400' }}">{{ label }}</span>
+      </label>
+      {% endfor %}
+      <span class="ml-auto text-xs text-slate-400">Vários de uma vez: cole uma lista (um por linha, ou separados por vírgula).</span>
+    </div>
   </form>
 
-  {% if q %}
-  <p class="text-sm text-slate-500">{{ total }} resultado(s) para "<strong class="text-slate-800">{{ q }}</strong>"</p>
+  {# ---------- Vários termos: o que achou e o que não achou ---------- #}
+  {% if r.multi %}
+  {% set missing = r.terms | selectattr('count', 'equalto', 0) | list %}
+  <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+      <h2 class="font-bold text-slate-900">{{ r.terms|length }} buscados · <span class="text-emerald-700">{{ r.terms|length - missing|length }} encontrados</span>{% if missing %} · <span class="text-rose-700">{{ missing|length }} não encontrados</span>{% endif %}</h2>
+      {% if missing %}
+      <button type="button" data-copy-code="{{ missing | map(attribute='term') | join('\n') }}" data-copy-msg="Lista dos não encontrados copiada."
+              class="text-sm font-semibold text-blue-700">📋 Copiar os não encontrados</button>
+      {% endif %}
+    </div>
+    <ul class="max-h-80 divide-y divide-slate-100 overflow-y-auto text-sm">
+      {% for t in r.terms %}
+      <li class="flex items-center justify-between gap-3 px-4 py-2">
+        <span class="font-mono">{{ t.term }}</span>
+        {% if t.first %}
+          {% set kind, hit = t.first %}
+          {% if kind == 'items' %}<a href="/ativos/{{ hit.id }}" class="truncate text-emerald-700 hover:underline">✓ {{ hit.display_name }} · {{ hit.current_holder or 'No estoque' }}</a>
+          {% elif kind == 'people' %}<a href="/ativos/usuarios?matricula={{ hit.registration | urlencode }}" class="truncate text-emerald-700 hover:underline">✓ {{ hit.name }}</a>
+          {% elif kind == 'tickets' %}<a href="/chamados/{{ hit.id }}" class="truncate text-emerald-700 hover:underline">✓ Chamado #{{ hit.external_ref }}</a>
+          {% else %}<span class="truncate text-emerald-700">✓ CR {{ hit.label }}</span>{% endif %}
+          {% if t.count > 1 %}<span class="shrink-0 text-xs text-slate-400">+{{ t.count - 1 }}</span>{% endif %}
+        {% elif t.count %}<span class="text-emerald-700">✓ linha cadastrada, sem chip</span>
+        {% else %}<span class="font-semibold text-rose-700">✗ não encontrado</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% elif q %}
+  <p class="text-sm text-slate-500">{{ total }} resultado(s) para "<strong class="text-slate-800">{{ q }}</strong>"{% if em != 'tudo' %} em {{ dict(scopes)[em] }}{% endif %}</p>
   {% endif %}
 
-  {% if results.people %}
+  {% if r.people %}
   <section>
-    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Pessoas ({{ results.people|length }})</h2>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Pessoas ({{ r.people|length }})</h2>
     <div class="grid gap-3 sm:grid-cols-2">
-      {% for p in results.people %}
+      {% for p in r.people %}
       <a href="/ativos/usuarios?matricula={{ p.registration | urlencode }}" class="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:border-blue-300">
         <p class="flex items-baseline justify-between gap-2"><span class="font-bold text-slate-900">{{ p.name }}</span><span class="font-mono text-xs text-slate-400">{{ p.registration }}</span></p>
         <p class="text-sm text-slate-500">{{ p.role or 'Sem cargo' }}{% if p.cr_code or p.cr_name %} · CR {{ [p.cr_code, p.cr_name] | select | join(' - ') }}{% endif %}</p>
         {% if p['items'] %}
-        <ul class="mt-2 space-y-0.5 text-sm">
-          {% for item in p['items'] %}<li class="truncate">{{ '💳' if 'Chip' in item.type_name else '📱' }} {{ item.display_name }} <span class="font-mono text-xs text-slate-400">{{ item.tag_code }}</span></li>{% endfor %}
-        </ul>
+        <ul class="mt-2 space-y-0.5 text-sm">{% for item in p['items'] %}<li class="truncate">{{ '💳' if 'Chip' in item.type_name else '📱' }} {{ item.display_name }} <span class="font-mono text-xs text-slate-400">{{ item.tag_code }}</span></li>{% endfor %}</ul>
         {% else %}<p class="mt-2 text-xs text-slate-400">Sem itens com ela.</p>{% endif %}
       </a>
       {% endfor %}
@@ -33,36 +96,42 @@
   </section>
   {% endif %}
 
-  {% if results['items'] %}
+  {% for cr in r.crs %}
+  <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="border-b border-slate-100 px-4 py-3">
+      <h2 class="font-bold text-slate-900">CR {{ cr.label }}</h2>
+      <p class="text-xs text-slate-500">{{ cr.tree }} · {{ cr.people|length }} pessoa(s) · {{ cr['items']|length }} item(ns)</p>
+    </div>
+    {% if cr.people %}
+    <p class="flex flex-wrap gap-1.5 px-4 py-3">
+      {% for p in cr.people %}<a href="/ativos/usuarios?matricula={{ p.registration | urlencode }}" class="rounded-full bg-slate-100 px-2.5 py-1 text-sm font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700">{{ p.name }}</a>{% endfor %}
+    </p>
+    {% endif %}
+    {% if cr['items'] %}<ul class="divide-y divide-slate-100 border-t border-slate-100">{% for a in cr['items'] %}<li>{{ item_row(a) }}</li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% endfor %}
+
+  {% if r['items'] %}
   <section>
-    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Itens ({{ results['items']|length }})</h2>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Itens ({{ r['items']|length }})</h2>
     <ul class="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      {% for a in results['items'] %}
-      {% set data = a.custom_data if a.custom_data is mapping else {} %}
-      {% set line = data.get('numero_linha') or data.get('linha_vinculada') %}
-      <li>
-        <a href="/ativos/{{ a.id }}" class="grid gap-x-4 gap-y-1 px-4 py-3 hover:bg-slate-50 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] sm:items-center">
-          <span class="min-w-0">
-            <span class="block truncate font-semibold text-slate-900">{% if data.get('numero_aparelho') %}<span class="mr-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white">Nº {{ data.numero_aparelho }}</span>{% endif %}{{ a.display_name }}</span>
-            <span class="block truncate font-mono text-xs text-slate-500">{{ a.type_name }} · {{ a.tag_code }}{% if line %} · ☎ {{ line | fone }}{% endif %}{% if data.get('aparelho_vinculado') %} · no aparelho {{ data.aparelho_vinculado }}{% endif %}</span>
-          </span>
-          <span class="min-w-0 text-sm text-slate-600">
-            <span class="block truncate">{{ a.current_holder or 'No estoque' }}</span>
-            {% if a.reserved_ticket_id %}<span class="block text-xs font-semibold text-blue-700">Em atendimento</span>{% endif %}
-          </span>
-          <span class="rounded-full px-2.5 py-1 text-xs font-semibold {{ badge.get(a.status_color, 'bg-slate-100 text-slate-600') }}">{{ a.status_label }}</span>
-        </a>
-      </li>
-      {% endfor %}
+      {% for a in r['items'] %}<li>{{ item_row(a) }}</li>{% endfor %}
     </ul>
   </section>
   {% endif %}
 
-  {% if results.tickets %}
+  {% if r.lines %}
   <section>
-    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Chamados ({{ results.tickets|length }})</h2>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Linhas cadastradas sem chip ({{ r.lines|length }})</h2>
+    <p class="flex flex-wrap gap-2">{% for line in r.lines %}<span class="rounded-xl bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200">☎ {{ line | fone }}</span>{% endfor %}</p>
+  </section>
+  {% endif %}
+
+  {% if r.tickets %}
+  <section>
+    <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Chamados ({{ r.tickets|length }})</h2>
     <ul class="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      {% for t in results.tickets %}
+      {% for t in r.tickets %}
       <li><a href="/chamados/{{ t.id }}" class="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3 hover:bg-slate-50">
         <span><span class="font-mono text-sm text-slate-500">#{{ t.external_ref }}</span> <span class="font-semibold text-slate-900">{{ t.template_name_snapshot }}</span></span>
         <span class="text-sm {{ 'font-semibold text-blue-700' if t.status in ('em_andamento', 'pausado') else 'text-slate-400' }}">
@@ -74,10 +143,10 @@
   </section>
   {% endif %}
 
-  {% if q and not total %}
-  <p class="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500">Nada encontrado. Tente parte do nome, só os números da linha ou os últimos dígitos do IMEI.</p>
+  {% if q and not total and not r.multi %}
+  <p class="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500">Nada encontrado{% if em != 'tudo' %} em {{ dict(scopes)[em] }}. <a href="/buscar?q={{ q | urlencode }}" class="font-semibold text-blue-700">Buscar em tudo</a>{% else %}. Tente parte do nome, só os números da linha ou os últimos dígitos do IMEI.{% endif %}</p>
   {% elif not q %}
-  <p class="text-center text-sm text-slate-500">Dica: aperte <kbd class="rounded border border-slate-300 bg-white px-1.5 font-mono">/</kbd> em qualquer tela para buscar.</p>
+  <p class="text-center text-sm text-slate-500">Dica: aperte <kbd class="rounded border border-slate-300 bg-white px-1.5 font-mono">/</kbd> em qualquer tela para buscar. <kbd class="rounded border border-slate-300 bg-white px-1.5 font-mono">Shift+Enter</kbd> quebra a linha.</p>
   {% endif %}
 </div>
 {% endblock %}

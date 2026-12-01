@@ -551,6 +551,41 @@ class OperationalFlowsTest(unittest.TestCase):
         _, _, body = asyncio.run(request("GET", "/buscar", query={"q": "012345678901234"}))
         self.assertIn(b"P-1", body)
 
+    def test_scoped_and_multi_search_ticket_filters_and_cr_batch(self):
+        chip = self.sim()
+        phone = self.phone()
+        # ICCID: vários de uma vez, com o que não existe marcado
+        _, _, body = asyncio.run(request("GET", "/buscar", query={
+            "q": "89550000000000000001" + chr(10) + "11111111111111111111", "em": "iccid"}))
+        self.assertIn("1 não encontrados".encode(), body)
+        self.assertIn(f'href="/ativos/{chip}"'.encode(), body)
+        # Filtro IMEI não traz o chip
+        _, _, body = asyncio.run(request("GET", "/buscar", query={"q": "8955", "em": "imei"}))
+        self.assertNotIn(f'href="/ativos/{chip}"'.encode(), body)
+        # Linha: acha pelo número digitado de qualquer jeito
+        tickets.register_phone_line("(11) 95555-1234")
+        _, _, body = asyncio.run(request("GET", "/buscar", query={"q": "95555 1234", "em": "linha"}))
+        self.assertIn(b"(11) 95555-1234", body)
+        # CR: mostra pessoas e itens do CR
+        inventory.create_user("Carla CR", "3001", self.cr)
+        _, _, body = asyncio.run(request("GET", "/buscar", query={"q": "0509", "em": "cr"}))
+        self.assertIn(b"Carla CR", body)
+        self.assertIn(f'href="/ativos/{phone}"'.encode(), body)
+        # Chamados: vários números e "só os meus"
+        a = self.delivery()
+        b = tickets.create_ticket(self.templates["entrega-so-aparelho"], "OUTRO-9", "", "", None, "", "Outro técnico", [])
+        found = tickets.list_tickets(search="EXTERNO, OUTRO-9")["items"]
+        self.assertEqual({t["id"] for t in found}, {a, b})
+        self.assertEqual([t["id"] for t in tickets.list_tickets(technician="Outro técnico")["items"]], [b])
+        # Vários CRs colando do Excel; o repetido é ignorado
+        status, headers, _ = asyncio.run(request("POST", "/configuracao/hierarquias/lote", form={
+            "tree_name": "Centros de Custo (CR)", "row__code": ["0509", "7777"], "row__name": ["CEPACOL", "Nova Unidade"]}))
+        self.assertEqual(status, 303)
+        self.assertIn("1%20CR".encode(), headers[b"location"])
+        codes = [n["code"] for n in settings.list_hierarchy_trees()["Centros de Custo (CR)"]]
+        self.assertIn("7777", codes)
+        self.assertEqual(codes.count("0509"), 1)
+
     def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
         inventory.create_user("Pessoa C", "0333", self.cr)
         phone, chip = self.phone(), self.sim()

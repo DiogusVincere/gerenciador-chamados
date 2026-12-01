@@ -15,17 +15,25 @@
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
       <nav aria-label="Situação dos chamados" class="flex flex-wrap gap-1">
         {% for status, label in [('', 'Todos'), ('em_andamento', 'Em andamento'), ('pausado', 'Pausados'), ('concluido', 'Concluídos'), ('cancelado', 'Cancelados')] %}
-        {% set filters = {'q': q, 'status': status} | urlencode %}
+        {% set filters = {'q': q, 'status': status, 'template_id': selected_template or '', 'meus': 'true' if meus else ''} | urlencode %}
         <a href="/chamados?{{ filters }}" {% if status == selected_status %}aria-current="page"{% endif %}
            class="rounded-lg px-3 py-1.5 text-sm font-semibold {{ 'bg-slate-900 text-white' if status == selected_status else 'text-slate-600 hover:bg-slate-100' }}">
           {{ label }}{% if status and counts.get(status) %} <span class="ml-0.5 opacity-60">{{ counts.get(status) }}</span>{% endif %}
         </a>
         {% endfor %}
       </nav>
-      <form method="get" action="/chamados" class="w-full sm:w-72">
+      <form method="get" action="/chamados" class="flex w-full flex-wrap items-center gap-2 lg:w-auto">
         <input type="hidden" name="status" value="{{ selected_status }}" />
-        <input type="search" name="q" value="{{ q }}" aria-label="Buscar chamado" placeholder="🔎 Número, pessoa ou tipo… (Enter)"
-               class="block w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+        <select name="template_id" onchange="this.form.submit()" aria-label="Tipo de chamado" class="max-w-[220px] rounded-xl border border-slate-300 px-3 py-2 text-sm">
+          <option value="">Todos os tipos</option>
+          {% for t in templates_list %}<option value="{{ t.id }}" {% if selected_template == t.id %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+        </select>
+        <label class="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold {{ 'border-blue-600 bg-blue-50 text-blue-700' if meus else 'border-slate-300 text-slate-600' }}">
+          <input type="checkbox" name="meus" value="true" {% if meus %}checked{% endif %} onchange="this.form.submit()" class="h-4 w-4 accent-blue-600" /> Só os meus
+        </label>
+        <input type="search" name="q" value="{{ q }}" aria-label="Buscar chamado" placeholder="🔎 Nº (vários: 101, 102…), pessoa ou tipo"
+               class="min-w-[220px] grow rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none" />
+        {% if q or selected_template or meus %}<a href="/chamados?status={{ selected_status }}" class="px-1 text-sm font-semibold text-slate-500 hover:text-slate-800">Limpar</a>{% endif %}
       </form>
     </div>
 
@@ -59,7 +67,10 @@
             <span class="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold {{ 'bg-emerald-50 text-emerald-700' if ticket.status == 'concluido' else 'bg-slate-100 text-slate-600' }}">{{ statuses.get(ticket.status, ticket.status) }}</span>
             {% endif %}
           </span>
-          <span class="hidden text-sm font-semibold text-blue-700 sm:block">{{ 'Continuar →' if ticket.status in ('em_andamento', 'pausado') else 'Ver →' }}</span>
+          <span class="hidden text-right sm:block">
+            <span class="block text-sm font-semibold text-blue-700">{{ 'Continuar →' if ticket.status in ('em_andamento', 'pausado') else 'Ver →' }}</span>
+            <span class="block text-xs text-slate-400">{{ ticket.technician }} · {{ (ticket.updated_at or '')[:10] }}</span>
+          </span>
         </a>
       </li>
       {% else %}
@@ -72,7 +83,7 @@
   </section>
 
   {% if result.pages > 1 %}
-  {% set filters = {'q': q, 'status': selected_status} | urlencode %}
+  {% set filters = {'q': q, 'status': selected_status, 'template_id': selected_template or '', 'meus': 'true' if meus else ''} | urlencode %}
   <nav aria-label="Páginas de chamados" class="flex items-center justify-center gap-3 text-sm">
     {% if result.page > 1 %}
     <a href="/chamados?{{ filters }}&amp;page={{ result.page - 1 }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold">← Anterior</a>
