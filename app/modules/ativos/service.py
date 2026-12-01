@@ -148,6 +148,7 @@ def list_users() -> List[Dict[str, Any]]:
                    json_extract(s.value_json, '$.previous_holders') AS previous_holders,
                    COALESCE(json_extract(s.value_json, '$.email'), '') AS email,
                    COALESCE(json_extract(s.value_json, '$.address'), '') AS address,
+                   COALESCE(json_extract(s.value_json, '$.role'), '') AS role,
                    h.id AS hierarchy_id, h.code AS cr_code, h.name AS cr_name
             FROM app_settings s
             LEFT JOIN hierarchy_nodes h ON h.id = json_extract(s.value_json, '$.hierarchy_id')
@@ -198,6 +199,7 @@ def create_user(
     cr_name: str = "",
     email: str = "",
     address: str = "",
+    role: str = "",
 ) -> None:
     name, registration = " ".join(name.split()), registration.strip().upper()
     email, address = _clean_contact(email, address)
@@ -209,7 +211,7 @@ def create_user(
         conn.execute("BEGIN IMMEDIATE")
         hierarchy_id = _resolve_user_cr(conn, hierarchy_id, cr_code, cr_name)
         data = {"name": name, "registration": registration, "hierarchy_id": hierarchy_id,
-                "email": email, "address": address}
+                "email": email, "address": address, "role": " ".join((role or "").split())}
         result = conn.execute(
             "INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
             (f"asset_user:{registration}", json.dumps(data, ensure_ascii=False), now_iso()),
@@ -227,7 +229,7 @@ def _clean_contact(email: str, address: str):
 
 def update_user(name: str, registration: str, hierarchy_id: Optional[int], *,
                 cr_code: str = "", cr_name: str = "", email: Optional[str] = None,
-                address: Optional[str] = None) -> None:
+                address: Optional[str] = None, role: Optional[str] = None) -> None:
     name, registration = " ".join(name.split()), registration.strip().upper()
     if not name:
         raise ValueError("Informe o nome completo.")
@@ -252,6 +254,8 @@ def update_user(name: str, registration: str, hierarchy_id: Optional[int], *,
             clean_email, clean_address = _clean_contact(email if email is not None else user.get("email", ""),
                                                         address if address is not None else user.get("address", ""))
             user.update(email=clean_email, address=clean_address)
+        if role is not None:
+            user["role"] = " ".join(role.split())
         conn.execute("UPDATE app_settings SET value_json = ?, updated_at = ? WHERE key = ?",
                      (json.dumps(user, ensure_ascii=False), now_iso(), key))
 

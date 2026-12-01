@@ -386,6 +386,7 @@ def etiquetas_do_kit(request: Request, ticket_id: int):
         "cr": " - ".join(x for x in (node["code"], node["name"]) if x) if node else "",
         "line": chip["item_line"] if chip else "", "iccid": chip["tag_code"] if chip else "",
         "password": values.get("senha_aparelho", ""), "device_number": device_data.get("numero_aparelho", ""),
+        "has_password": any(f["key"] == "senha_aparelho" for p in ticket["state"].get("phases", []) for f in p["fields"]),
     })
 
 

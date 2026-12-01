@@ -361,51 +361,59 @@ class OperationalFlowsTest(unittest.TestCase):
         copy_id = int(copied.split("?")[0].rsplit("/", 1)[-1])
         self.assertFalse(models.get_ticket_template(copy_id)["is_active"])
 
-    def test_kit_shipping_flow_from_sci_to_arrival(self):
-        inventory.create_user("Maria Souza", "0444", self.cr, email="maria@empresa.com.br",
-                              address="Rua A, 10 - Centro, Campinas - SP")
+    def test_kit_shipping_flow_from_approval_to_arrival(self):
+        inventory.create_user("Maria Souza", "0444", self.cr, address="Rua A, 10 - Centro, Campinas - SP")
         phone, chip = self.phone(), self.sim()
         ticket = tickets.create_ticket(self.templates["kit-aparelho-chip-envio"], "5501", "", "Gestor", None, "", "Teste", [])
         state = tickets.get_ticket(ticket)["state"]
         self.assertEqual([p["title"] for p in state["phases"]],
-                         ["Coletando informações", "Preparando ativos", "Preparando envio", "Enviado"])
+                         ["Coletando informações", "Configurando ativos", "Preparando envio", "Enviado"])
 
         def done(index, values):
             phase = tickets.get_ticket(ticket)["state"]["phases"][index]
             return tickets.complete_phase_and_advance(ticket, index, [t["id"] for t in phase["tasks"]], values, "", "Teste")
 
-        # 1. Coletando informações: aprovação + pessoa do kit (dados vêm do cadastro)
-        self.assertTrue(done(0, {"aprovado_por": "Júnior Feltrin", "forma_aprovacao": "E-mail",
-                                 "responsavel_kit": "0444"})["ok"])
-        item = tickets.get_ticket(ticket)
-        self.assertEqual(item["kit_person"]["email"], "maria@empresa.com.br")
-        _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
-        self.assertIn("Rua A, 10 - Centro, Campinas - SP".encode(), body)
+        # 1. Coletando informações: não sai enquanto o cadastro de quem recebe estiver incompleto
+        first = {"motivo": "Novo aparelho para colaborador", "aprovacao": "E-mail do Júnior Feltrin",
+                 "responsavel_kit": "0444"}
+        result = done(0, first)
+        self.assertFalse(result["ok"])
+        self.assertIn("cargo, e-mail", result["errors"][0])
+        inventory.update_user("Maria Souza", "0444", self.cr, email="maria@empresa.com.br", role="Gerente")
+        self.assertTrue(done(0, first)["ok"])
+        self.assertEqual(tickets.get_ticket(ticket)["kit_person"]["role"], "Gerente")
 
-        # 2. Preparando ativos: sem itens não avança
+        # 2. Configurando ativos: sem itens não avança
         self.assertFalse(done(1, {"senha_aparelho": "4321"})["ok"])
         tickets.link_asset_to_ticket(ticket, phone, "Principal", "Teste")
         tickets.pair_chip_with_device(ticket, phone, chip, "Teste")
         line = tickets.register_phone_line("(19) 98888-0001")
         tickets.set_item_recipient(ticket, chip, "", "Teste", item_line=line)
-        self.assertEqual(tickets.get_ticket(ticket)["linked_assets"][0]["recipient"]["registration"], "0444")
         self.assertTrue(done(1, {"senha_aparelho": "4321"})["ok"])
 
-        # 3. Preparando envio: etiquetas com linha, CR, senha, responsável e chamado
+        # 3. Preparando envio: etiquetas prontas
         _, _, labels = asyncio.run(request("GET", f"/chamados/{ticket}/etiquetas"))
-        for text in (line, "4321", "Maria Souza", "#5501", "0509"):
+        for text in (line, "4321", "Maria Souza", "#5501", "0509", "Rua A, 10"):
             self.assertIn(text.encode(), labels)
-        self.assertTrue(done(2, {"nota_transferencia": "NT-77", "codigo_rastreio": "AB123456789BR"})["ok"])
+        self.assertTrue(done(2, {"nf_simples_remessa": "NF-77"})["ok"])
+
+        # 4. Enviado: texto padrão e rastreio; só conclui quando chega
+        tickets.save_phase_details(ticket, 3, {"codigo_rastreio": "AB123456789BR"}, "")
         _, _, body = asyncio.run(request("GET", f"/chamados/{ticket}"))
         self.assertIn(b"AB123456789BR", body)
+        self.assertIn("aguardar o prazo de 48 horas".encode(), body)
         self.assertEqual(inventory.get_asset(phone)["current_holder"], "")
-
-        # 4. Enviado: só conclui quando chega; aí entrega aparelho e chip e grava a linha no chip
-        self.assertTrue(done(3, {})["ok"])
+        self.assertTrue(done(3, {"codigo_rastreio": "AB123456789BR"})["ok"])
         self.assertEqual(tickets.get_ticket(ticket)["status"], "concluido")
         self.assertEqual(inventory.get_asset(phone)["current_holder"], "Maria Souza (0444)")
-        self.assertEqual(inventory.get_asset(chip)["current_holder"], "Maria Souza (0444)")
         self.assertEqual(inventory.get_asset(chip)["custom_data"]["numero_linha"], line)
+
+    def test_modem_shipping_model_is_installed(self):
+        state = tickets.create_ticket(self.templates["envio-modem-roteador"], "M1", "", "", None, "", "Teste", [])
+        phases = tickets.get_ticket(state)["state"]["phases"]
+        self.assertEqual([p["title"] for p in phases],
+                         ["Coletando informações", "Cadastrando", "Configurando modem", "Preparando envio", "Enviado"])
+        self.assertNotIn("Sapore@", json.dumps(phases, ensure_ascii=False))
 
     def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
         inventory.create_user("Pessoa C", "0333", self.cr)

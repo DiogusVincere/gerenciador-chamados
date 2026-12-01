@@ -37,6 +37,9 @@
             </label>
           </div>
         </fieldset>
+        <label class="block text-sm font-semibold">Cargo <span class="font-normal text-slate-400">(opcional)</span>
+          <input name="role" value="{{ submitted.get('role', '') }}" placeholder="Ex.: Gerente de unidade" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+        </label>
         <label class="block text-sm font-semibold">E-mail <span class="font-normal text-slate-400">(opcional)</span>
           <input name="email" type="email" value="{{ submitted.get('email', '') }}" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
         </label>
@@ -92,6 +95,9 @@
             <option value="{{ node.id }}" {% if node.id == user.hierarchy_id %}selected{% endif %}>{{ node.full_path }}</option>
             {% endfor %}
           </select>
+        </label>
+        <label class="block text-sm font-semibold">Cargo
+          <input name="role" value="{{ user.role }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
         </label>
         <label class="block text-sm font-semibold">E-mail
           <input name="email" type="email" value="{{ user.email }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />

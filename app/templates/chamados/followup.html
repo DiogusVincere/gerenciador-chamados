@@ -29,6 +29,7 @@
   <h3 class="mt-4 border-t border-dashed border-slate-200 pt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Responsável pelo kit</h3>
   <dl class="mt-1 text-sm">
     {{ row('kit-nome', 'Nome', kp.name) }}
+    {{ row('kit-cargo', 'Cargo', kp.role) }}
     {{ row('kit-mat', 'Matrícula', kp.registration) }}
     {{ row('kit-cr', 'CR', hierarchy_by_id.get(kp.hierarchy_id)) }}
     {{ row('kit-email', 'E-mail', kp.email) }}

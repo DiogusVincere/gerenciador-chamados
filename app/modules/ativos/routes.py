@@ -185,15 +185,16 @@ def cadastrar_usuario_ativo(
     cr_name: str = Form(""),
     email: str = Form(""),
     address: str = Form(""),
+    role: str = Form(""),
 ):
     try:
         service.create_user(name, registration, hierarchy_id, cr_code=cr_code, cr_name=cr_name,
-                            email=email, address=address)
+                            email=email, address=address, role=role)
     except ValueError as exc:
         if rapido:
             return _render_users(request, compact=True, error=str(exc), submitted={
                 "name": name, "registration": registration, "hierarchy_id": hierarchy_id,
-                "cr_code": cr_code, "cr_name": cr_name, "email": email, "address": address,
+                "cr_code": cr_code, "cr_name": cr_name, "email": email, "address": address, "role": role,
             })
         return _redirect("/ativos/usuarios", err=str(exc))
     if rapido:
@@ -216,11 +217,12 @@ def editar_usuario_ativo(
     cr_name: str = Form(""),
     email: str = Form(""),
     address: str = Form(""),
+    role: str = Form(""),
 ):
     profile = f"/ativos/usuarios?matricula={quote(registration.strip().upper(), safe='')}"
     try:
         service.update_user(name, registration, hierarchy_id, cr_code=cr_code, cr_name=cr_name,
-                            email=email, address=address)
+                            email=email, address=address, role=role)
     except ValueError as exc:
         return _redirect(profile, err=str(exc))
     return _redirect(profile, msg="Usuário atualizado.")

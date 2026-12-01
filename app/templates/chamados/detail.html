@@ -69,6 +69,16 @@
           {% endif %}
         {% endif %}
 
+        {% if current_phase.closing_text %}
+        <div class="mt-4 rounded-xl border border-slate-200 p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-xs font-bold uppercase tracking-wide text-slate-500">Texto padrão de encerramento</p>
+            <button type="button" data-copy-code="{{ current_phase.closing_text }}" data-copy-msg="Texto copiado. Cole no Qualitor."
+                    class="text-sm font-semibold text-blue-700 hover:underline">📋 Copiar texto padrão</button>
+          </div>
+          <p class="mt-2 text-sm text-slate-700">{{ current_phase.closing_text }}</p>
+        </div>
+        {% endif %}
         {% if current_phase.show_labels %}
         <a href="/chamados/{{ ticket.id }}/etiquetas" target="_blank"
            class="mt-4 inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-sm font-bold text-blue-700 hover:bg-blue-50">🖨 Imprimir etiquetas</a>
@@ -140,7 +150,7 @@
                         <option value="">Escolha a pessoa</option>
                         {% for user in users %}
                         <option value="{{ user.registration }}" {% if fval == user.registration %}selected{% endif %}
-                                data-name="{{ user.name }}" data-email="{{ user.email }}" data-address="{{ user.address }}"
+                                data-name="{{ user.name }}" data-role="{{ user.role }}" data-email="{{ user.email }}" data-address="{{ user.address }}"
                                 data-cr="{{ [user.cr_code, user.cr_name] | select | join(' - ') }}">{{ user.holder }}</option>
                         {% endfor %}
                       </select>
