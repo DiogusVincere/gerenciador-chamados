@@ -136,7 +136,7 @@ def _render_new_ticket(request, template_id, asset_q="", *, submitted=None, draf
     selected = next((item for item in templates_list if item["id"] == template_id), None)
     selected = selected or (templates_list[0] if templates_list else None)
     structure = selected["structure"] if selected else {}
-    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
     available, unavailable = ativos_service.stock_for_ticket(asset_q, service.accepted_asset_types(structure))
     return templates.TemplateResponse(
         request, "chamados/new.html",
@@ -236,8 +236,8 @@ def executar_chamado_detail(
     current_phase = phases[view_phase_idx] if (0 <= view_phase_idx < len(phases)) else None
 
     hierarchy_trees = config_service.list_hierarchy_trees()
-    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
-    hierarchy_by_id = {n["id"]: n["full_path"] for n in hierarchy_nodes}
+    hierarchy_by_id = {n["id"]: n["full_path"] for nodes in hierarchy_trees.values() for n in nodes}
+    hierarchy_nodes = config_service.list_cr_options()
 
     # Busca de ativos para o modal/seletor de vínculo múltiplo
     available, unavailable = ativos_service.stock_for_ticket(asset_q, service.accepted_asset_types(ticket["state"]))

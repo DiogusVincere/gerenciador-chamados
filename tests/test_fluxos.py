@@ -586,6 +586,15 @@ class OperationalFlowsTest(unittest.TestCase):
         self.assertIn("7777", codes)
         self.assertEqual(codes.count("0509"), 1)
 
+    def test_cr_menus_show_only_crs_and_keep_used_places(self):
+        operadora = settings.create_hierarchy_node("Operadoras & Contratos", "Vivo Empresas Teste", "VIVO-X")
+        local = settings.create_hierarchy_node("Localização / Setor", "Sede Usada", "SEDE-U")
+        inventory.create_user("Pessoa Sede", "4001", local)
+        _, _, body = asyncio.run(request("GET", "/ativos/novo"))
+        self.assertIn(f'<option value="{self.cr}"'.encode(), body)
+        self.assertNotIn(f'<option value="{operadora}"'.encode(), body)
+        self.assertIn(f'<option value="{local}"'.encode(), body)
+
     def test_chip_goes_inside_phone_and_line_goes_to_chip(self):
         inventory.create_user("Pessoa C", "0333", self.cr)
         phone, chip = self.phone(), self.sim()
