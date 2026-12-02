@@ -433,3 +433,10 @@
   - cada CR mostra 👤 pessoas · 📱 itens, com link para a busca;
   - filtro na lista e "Cadastrar vários (colar do Excel)" via POST /configuracao/hierarquias/lote, que ignora códigos já existentes.
 - Testes: 23 passaram, incluindo `test_scoped_and_multi_search_ticket_filters_and_cr_batch`.
+
+### Menus de CR só com CRs
+
+- `config_service.list_cr_options()` monta os menus de CR com a lista "Centros de Custo (CR)". Locais de outras listas (Localização, Operadoras) só aparecem se algum item, pessoa ou chamado já usa. Se a lista de CRs estiver vazia, mostra tudo.
+- Passaram a usá-la todas as telas com menu de CR: estoque, entrada, ficha, pessoas, abertura e ficha do chamado, e editor de roteiros. Os nomes já salvos continuam aparecendo, porque `hierarchy_by_id` segue com todas as listas.
+- Com os dados atuais, os menus caem de 11 para 2 opções: 0000 - Teste Teste e MATRIZ (que já está em uso).
+- Testes: 24 passaram, incluindo `test_cr_menus_show_only_crs_and_keep_used_places`.

@@ -77,7 +77,7 @@ def ativos_index(
     )
     entity_types = config_service.list_entity_types()
     hierarchy_trees = config_service.list_hierarchy_trees()
-    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
 
     return templates.TemplateResponse(
         request,
@@ -115,7 +115,7 @@ def _render_intake(request: Request, type_id: Optional[int], batch: bool = False
     if selected is None and entity_types:
         selected = entity_types[0]
     intake = service.intake_fields(selected["fields"] if selected else [])
-    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
     columns = intake["columns"] or [{"key": "tag_code", "label": "Código / Patrimônio", "required": True}]
     shared = [field for field in (selected["fields"] if selected else [])
               if field not in columns and field != intake["model"] and field["key"] not in intake["deferred_keys"]]
@@ -209,7 +209,7 @@ def _render_users(request: Request, matricula: str = "", *, compact=False, error
     shown = [u for u in users if not term or term in " ".join(
         str(u.get(k) or "") for k in ("name", "registration", "cr_code", "cr_name", "role", "email")).casefold()]
     user = next((item for item in users if item["registration"] == matricula), None)
-    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
     return templates.TemplateResponse(
         request,
         "ativos/users.html",
@@ -336,7 +336,7 @@ def detalhe_asset(request: Request, asset_id: int):
     if not asset:
         raise HTTPException(status_code=404, detail="Ativo não encontrado")
     hierarchy_trees = config_service.list_hierarchy_trees()
-    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
 
     return templates.TemplateResponse(
         request,
@@ -375,7 +375,7 @@ def editar_asset(request: Request, asset_id: int):
     entity_types = config_service.list_entity_types()
     selected = config_service.get_entity_type(asset["type_id"])
     hierarchy_trees = config_service.list_hierarchy_trees()
-    hierarchy_nodes = [node for nodes in hierarchy_trees.values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
 
     return templates.TemplateResponse(
         request,

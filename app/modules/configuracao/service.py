@@ -529,3 +529,24 @@ def reorder_hierarchy_nodes(ordered_ids: List[int]) -> None:
                 "UPDATE hierarchy_nodes SET sort_order = ? WHERE id = ?",
                 (idx, int(nid)),
             )
+
+
+CR_TREE = "Centros de Custo (CR)"
+
+
+def list_cr_options() -> List[Dict[str, Any]]:
+    """Opções dos menus de CR: só os Centros de Custo.
+    Locais de outras listas (ex.: operadoras) só aparecem se algum item, pessoa ou chamado já usa,
+    para nada salvo sumir do menu."""
+    trees = list_hierarchy_trees()
+    crs = trees.get(CR_TREE, [])
+    if not crs:
+        return [node for nodes in trees.values() for node in nodes]
+    with db_session() as conn:
+        used = {row[0] for row in conn.execute("SELECT hierarchy_id FROM assets WHERE hierarchy_id IS NOT NULL")}
+        used |= {row[0] for row in conn.execute("SELECT hierarchy_id FROM tickets WHERE hierarchy_id IS NOT NULL")}
+        used |= {row[0] for row in conn.execute(
+            "SELECT CAST(json_extract(value_json, '$.hierarchy_id') AS INTEGER) FROM app_settings "
+            "WHERE key GLOB 'asset_user:*'") if row[0]}
+    others = [node for tree, nodes in trees.items() if tree != CR_TREE for node in nodes if node["id"] in used]
+    return crs + others

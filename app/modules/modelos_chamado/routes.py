@@ -170,7 +170,7 @@ def editar_modelo_construtor(
                 for item in eligible}
     stock_status = next(iter(defaults)) if len(defaults) == 1 else ""
 
-    hierarchy_nodes = [node for nodes in config_service.list_hierarchy_trees().values() for node in nodes]
+    hierarchy_nodes = config_service.list_cr_options()
 
     return templates.TemplateResponse(
         request,
